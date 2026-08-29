@@ -2,8 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/signalforge/signalforge/internal/enrich"
 	"github.com/signalforge/signalforge/internal/source"
@@ -44,6 +49,30 @@ ON CONFLICT (id) DO UPDATE SET
 
 type Postgres struct{ pool *pgxpool.Pool }
 
+var ErrNotFound = errors.New("event not found")
+
+type Event struct {
+	ID         string          `json:"id"`
+	Source     string          `json:"source"`
+	EventType  string          `json:"event_type"`
+	Repo       *string         `json:"repo"`
+	Actor      *string         `json:"actor"`
+	Raw        json.RawMessage `json:"raw"`
+	Category   *string         `json:"category"`
+	Summary    *string         `json:"summary"`
+	Tags       []string        `json:"tags"`
+	IngestedAt time.Time       `json:"ingested_at"`
+	EnrichedAt *time.Time      `json:"enriched_at"`
+}
+
+type EventFilter struct {
+	Type  string
+	Repo  string
+	Limit int
+}
+
+const eventColumns = `id, source, event_type, repo, actor, raw, category, summary, tags, ingested_at, enriched_at`
+
 func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
@@ -69,6 +98,70 @@ func (p *Postgres) Upsert(ctx context.Context, event source.RawEvent, raw []byte
 		return fmt.Errorf("upsert event %q: %w", event.ID, err)
 	}
 	return nil
+}
+
+func (p *Postgres) Ping(ctx context.Context) error {
+	return p.pool.Ping(ctx)
+}
+
+func listEventsQuery(filter EventFilter) (string, []any) {
+	conditions := make([]string, 0, 2)
+	args := make([]any, 0, 3)
+	if filter.Type != "" {
+		args = append(args, filter.Type)
+		conditions = append(conditions, fmt.Sprintf("event_type = $%d", len(args)))
+	}
+	if filter.Repo != "" {
+		args = append(args, filter.Repo)
+		conditions = append(conditions, fmt.Sprintf("repo = $%d", len(args)))
+	}
+	query := "SELECT " + eventColumns + " FROM events"
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
+	}
+	args = append(args, filter.Limit)
+	query += fmt.Sprintf(" ORDER BY ingested_at DESC, id DESC LIMIT $%d", len(args))
+	return query, args
+}
+
+func (p *Postgres) ListEvents(ctx context.Context, filter EventFilter) ([]Event, error) {
+	query, args := listEventsQuery(filter)
+	rows, err := p.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	defer rows.Close()
+	events := make([]Event, 0)
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	return events, nil
+}
+
+func (p *Postgres) GetEvent(ctx context.Context, id string) (Event, error) {
+	event, err := scanEvent(p.pool.QueryRow(ctx, "SELECT "+eventColumns+" FROM events WHERE id = $1", id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Event{}, ErrNotFound
+	}
+	if err != nil {
+		return Event{}, fmt.Errorf("get event %q: %w", id, err)
+	}
+	return event, nil
+}
+
+type eventScanner interface{ Scan(...any) error }
+
+func scanEvent(row eventScanner) (Event, error) {
+	var event Event
+	err := row.Scan(&event.ID, &event.Source, &event.EventType, &event.Repo, &event.Actor, &event.Raw, &event.Category, &event.Summary, &event.Tags, &event.IngestedAt, &event.EnrichedAt)
+	return event, err
 }
 
 func (p *Postgres) Close() { p.pool.Close() }

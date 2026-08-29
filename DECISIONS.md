@@ -72,3 +72,20 @@ tables remain outside step 3.
 Keep the exact §6.2 `LLMClient` as the provider seam and inject fixed clients in all
 tests. Until a live provider adapter is scoped, the command uses a deterministic
 static client emitting category `other`; this keeps step 3 runnable without secrets.
+
+## 2026-08-29: API response and pagination contract
+
+Mirror all §7 `events` columns in API JSON, including nullable values, and wrap list
+results in an `events` object while returning a single event directly. Reject missing
+bounds (`limit < 1` or `limit > 200`), malformed values, and repeated limit parameters
+with HTTP 400; omission uses 50. This makes the specified maximum explicit rather
+than silently changing caller input. List ordering is `ingested_at DESC, id DESC` so
+responses are stable when timestamps tie.
+
+## 2026-08-29: API health and shutdown boundaries
+
+Keep `/healthz` dependency-free for liveness and make `/readyz` attempt both the
+Postgres and Kafka pings before deciding readiness. The API command uses franz-go's
+broker ping and drains HTTP requests for up to ten seconds on SIGTERM/SIGINT. Step 4
+does not create analytics or metrics placeholders: `/analytics/*` remains step 7 and
+Prometheus `/metrics` remains step 8/Tier 2.

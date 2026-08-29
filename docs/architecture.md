@@ -19,3 +19,19 @@ Kafka value as JSONB alongside normalized and enrichment columns, with indexes o
 
 The command currently selects a deterministic static `LLMClient`. A live provider
 adapter and operational retry policy are deferred; every test injects fixed output.
+
+## Read-only REST API
+
+The step 4 API is a thin HTTP layer over the transactional `events` table. Handler
+dependencies are interfaces, so deterministic fakes cover validation, filter and
+limit propagation, not-found behavior, dependency failures, and readiness without
+network services. The Postgres store builds parameterized optional filters and orders
+by `ingested_at DESC, id DESC`; no enrichment or domain decisions occur in the API.
+
+`/healthz` is process liveness and does not touch dependencies. `/readyz` pings both
+the Postgres pool and a franz-go Kafka client, returning unavailable if either fails.
+SIGTERM/SIGINT cancellation triggers an HTTP shutdown window so in-flight requests
+can drain before database and Kafka clients close.
+
+Analytics endpoints remain §17 step 7. The dashboard, Spark path, OpenTelemetry, and
+Prometheus `/metrics` endpoint also remain in their explicitly later steps.

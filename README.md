@@ -1,10 +1,10 @@
 # SignalForge
 
 SignalForge is a local real-time event pipeline. The current implementation covers
-`SPEC.md` §17 steps 2–3: a Go ingester publishes normalized GitHub events to Kafka.
+`SPEC.md` §17 steps 2–4: a Go ingester publishes normalized GitHub events to Kafka.
 A Go enricher consumes them as group `enricher`, enriches them, and idempotently
-upserts the event and raw JSON into Postgres. API, dashboard, Spark, and a live LLM
-provider are intentionally deferred.
+upserts the event and raw JSON into Postgres. A read-only Go REST API serves those
+events. Dashboard, Spark, and a live LLM provider are intentionally deferred.
 
 ## Prerequisites
 
@@ -58,6 +58,50 @@ go run ./cmd/enricher
 validates enrichment output, writes each event before committing its Kafka offset,
 and handles SIGTERM/SIGINT gracefully.
 
+## Run and query the API
+
+With Kafka and Postgres running and `SIGNALFORGE_POSTGRES_URL` set, start the API:
+
+```sh
+go run ./cmd/api
+```
+
+It listens on `:8080` by default; override this with `SIGNALFORGE_API_ADDR`. Kafka
+readiness uses `SIGNALFORGE_KAFKA_BROKERS`, defaulting to `localhost:29092`. The
+process drains in-flight HTTP requests on SIGTERM/SIGINT.
+
+The API returns `Content-Type: application/json` and supports:
+
+- `GET /healthz` → `{"status":"ok"}`.
+- `GET /readyz` → `{"status":"ok"}` when Postgres and Kafka both respond, otherwise
+  HTTP 503 with `{"status":"unavailable"}`.
+- `GET /events?type=&repo=&limit=` → `{"events":[event,...]}`, with exact optional
+  `event_type` and `repo` filters. `limit` defaults to 50 and must be from 1 to 200.
+- `GET /events/{id}` → one `event`, or HTTP 404 with
+  `{"error":"event not found"}`.
+
+An `event` mirrors the §7 table:
+
+```json
+{
+  "id": "event-1",
+  "source": "github",
+  "event_type": "PushEvent",
+  "repo": "acme/widget",
+  "actor": "octocat",
+  "raw": {"commits": 1},
+  "category": "feature",
+  "summary": "Added a widget",
+  "tags": ["go", "api"],
+  "ingested_at": "2026-08-29T12:00:00Z",
+  "enriched_at": "2026-08-29T12:01:00Z"
+}
+```
+
+Nullable database columns are represented as JSON `null`. Results are newest first,
+with event ID as a deterministic tie-breaker. The API only queries and shapes stored
+rows; it does not enrich or otherwise apply business logic.
+
 ## Validate the implementation
 
 ```sh
@@ -78,8 +122,9 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-There is no provider-backed LLM adapter, REST API, dashboard, Spark analytics,
-authentication, schema registry, or exactly-once delivery. The command uses a
+There is no provider-backed LLM adapter, dashboard, Spark analytics, analytics API,
+Prometheus endpoint, OpenTelemetry instrumentation, authentication, schema registry,
+or exactly-once delivery. The enricher command uses a
 deterministic static client; tests inject fixed mocks. Delivery is at-least-once and
 relies on the event-ID upsert for replay safety. A poison record, enrichment error,
 database error, or commit error stops the worker for operator restart; retry and

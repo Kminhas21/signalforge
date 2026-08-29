@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/signalforge/signalforge/internal/api"
+	"github.com/signalforge/signalforge/internal/store"
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+type config struct {
+	address     string
+	brokers     []string
+	postgresURL string
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func loadConfig() (config, error) {
+	postgresURL := os.Getenv("SIGNALFORGE_POSTGRES_URL")
+	if postgresURL == "" {
+		return config{}, fmt.Errorf("SIGNALFORGE_POSTGRES_URL is required")
+	}
+	return config{
+		address:     envOr("SIGNALFORGE_API_ADDR", ":8080"),
+		brokers:     strings.Split(envOr("SIGNALFORGE_KAFKA_BROKERS", "localhost:29092"), ","),
+		postgresURL: postgresURL,
+	}, nil
+}
+
+type kafkaChecker struct{ client *kgo.Client }
+
+func (k kafkaChecker) Ping(ctx context.Context) error { return k.client.Ping(ctx) }
+
+type httpServer interface {
+	ListenAndServe() error
+	Shutdown(context.Context) error
+}
+
+func serve(ctx context.Context, server httpServer) error {
+	result := make(chan error, 1)
+	go func() { result <- server.ListenAndServe() }()
+	select {
+	case err := <-result:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shut down API: %w", err)
+		}
+		return nil
+	}
+}
+
+func run(ctx context.Context, cfg config) error {
+	db, err := store.Open(ctx, cfg.postgresURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	kafkaClient, err := kgo.NewClient(kgo.SeedBrokers(cfg.brokers...))
+	if err != nil {
+		return fmt.Errorf("configure Kafka: %w", err)
+	}
+	defer kafkaClient.Close()
+	server := &http.Server{
+		Addr: cfg.address, Handler: api.NewHandler(db, kafkaChecker{client: kafkaClient}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	return serve(ctx, server)
+}
+
+func main() {
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, cfg); err != nil {
+		log.Fatal(err)
+	}
+}
