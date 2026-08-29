@@ -43,7 +43,7 @@ import sys
 
 config = json.loads(sys.argv[1])
 services = config["services"]
-assert set(services) == {"kafka", "postgres", "ingester", "enricher", "api"}, services.keys()
+assert set(services) == {"kafka", "postgres", "ingester", "enricher", "api", "analytics"}, services.keys()
 assert services["postgres"]["image"].startswith("postgres:16"), services["postgres"]["image"]
 assert "healthcheck" in services["postgres"]
 assert "healthcheck" in services["kafka"]
@@ -65,6 +65,11 @@ assert services["enricher"]["depends_on"]["kafka"]["condition"] == "service_heal
 assert services["enricher"]["depends_on"]["postgres"]["condition"] == "service_healthy"
 assert services["api"]["depends_on"]["kafka"]["condition"] == "service_healthy"
 assert services["api"]["depends_on"]["postgres"]["condition"] == "service_healthy"
+analytics = services["analytics"]
+assert analytics["build"]["dockerfile"] == "deploy/analytics.Dockerfile"
+assert analytics["environment"]["SIGNALFORGE_KAFKA_GROUP"] == "analytics"
+assert analytics["depends_on"]["kafka"]["condition"] == "service_healthy"
+assert analytics["depends_on"]["postgres"]["condition"] == "service_healthy"
 PY
 
 grep -Eq '^check:' Makefile

@@ -51,5 +51,21 @@ JSON event and emits it once, allowing demos and e2e to avoid GitHub and an LLM.
 blocking e2e creates an isolated Compose project, waits for all services, and uses
 pinned Chromium to assert the known ID and summary before automatic cleanup.
 
-Analytics endpoints and the analytics panel remain §17 step 7. Spark,
-OpenTelemetry, and Prometheus `/metrics` remain in their explicitly later steps.
+## Structured Streaming analytics path
+
+PySpark 3.5.3 independently consumes `events.raw` as group `analytics`. JSON
+`ingested_at` is parsed as event time before an explicit 10-minute watermark is
+applied. Pure transforms form five-minute tumbling windows for event-type counts and
+repository scores; repository ties are ordered by name before selecting top-N.
+
+The stream uses a `foreachBatch` boundary so deterministic static-DataFrame tests can
+exercise the transformations and the sink can issue PostgreSQL JDBC transactions.
+Both §7 analytics tables are created idempotently and written with `ON CONFLICT`
+upserts. A persistent Compose checkpoint provides replay recovery. The integration
+test pre-seeds real testcontainers Kafka from committed event-time fixtures, invokes
+the production query with `availableNow=True`, and asserts both Postgres tables; its
+readiness comes from connection probes rather than arbitrary sleeps.
+
+Spark, Scala, the Kafka connector, and JDBC versions are pinned together in the
+analytics image. Analytics endpoints and the analytics panel remain §17 step 7;
+OpenTelemetry and Prometheus remain step 8 and are not present here.

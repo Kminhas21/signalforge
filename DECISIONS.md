@@ -116,3 +116,25 @@ Pin `@playwright/test` and its official browser image at 1.62.1. The gate drives
 full host Compose stack, asserts visible ID and summary, and removes its named project
 and volumes via a shell trap. The image makes clean-checkout browser execution
 consistent between local and CI hosts.
+
+## 2026-08-29: Bounded Spark integration execution
+
+Use `trigger(availableNow=True)` in the Spark integration test because it consumes
+all offsets present at query start and then terminates without a wall-clock timeout.
+Together with fixture-owned `ingested_at` timestamps, this makes window boundaries
+and test completion deterministic while still exercising the production Structured
+Streaming source and `foreachBatch` sink. No periodic batch or streaming stub is
+substituted.
+
+## 2026-08-29: Spark connector and JDBC upsert seam
+
+Pin the runtime to PySpark/Spark 3.5.3 and Scala 2.12, with the exact matching
+`org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3` artifact. Pin the PostgreSQL JDBC
+driver to 42.7.4. `foreachBatch` owns one JDBC transaction containing table creation
+and `ON CONFLICT` upserts; this is the explicit sink seam required by the spec and
+keeps reprocessing convergent for a bounded input.
+
+Use a 10-minute watermark before five-minute tumbling event-time windows. This
+bounds accepted lateness without deriving any test window from wall clock. Rank
+repository scores by descending count and ascending repository name so top-N ties
+are stable.

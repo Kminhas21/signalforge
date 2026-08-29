@@ -1,10 +1,12 @@
 # SignalForge
 
 SignalForge is a local real-time event pipeline. The current implementation completes
-Tier 0 (`SPEC.md` §17 steps 1–5): a Go ingester publishes normalized GitHub events to Kafka.
+Tier 0 and the Tier 1 analytics path (`SPEC.md` §17 step 6): a Go ingester publishes normalized GitHub events to Kafka.
 A Go enricher consumes them as group `enricher`, enriches them, and idempotently
 upserts the event and raw JSON into Postgres. A Go API serves those events and a
-server-rendered dashboard polls the API to display a live enriched-event feed.
+server-rendered dashboard polls the API to display a live enriched-event feed. An
+independent PySpark Structured Streaming consumer writes five-minute event-time
+counts and top repositories to Postgres.
 
 ## Prerequisites
 
@@ -14,6 +16,7 @@ server-rendered dashboard polls the API to display a live enriched-event feed.
 - Go 1.22+
 - `golangci-lint` 1.62.2+
 - Node.js 22+ and npm
+- About 6–8 GB of Docker memory for Kafka, Postgres, Spark, and browser tests
 
 ## Setup and start
 
@@ -109,16 +112,32 @@ Nullable database columns are represented as JSON `null`. Results are newest fir
 with event ID as a deterministic tie-breaker. The API only queries and shapes stored
 rows; it does not enrich or otherwise apply business logic.
 
+## Run analytics
+
+Compose starts the analytics job after Kafka and Postgres are healthy. It consumes
+`events.raw` as Kafka group `analytics`, uses `ingested_at` as event time, applies a
+10-minute watermark, and computes five-minute tumbling-window event-type counts and
+top-N repositories. `SIGNALFORGE_ANALYTICS_TOP_N` defaults to 10. Checkpoints persist
+in the `spark-checkpoints` Compose volume.
+
+The image pins Spark/PySpark 3.5.3, Scala 2.12, the exactly matching
+`org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3` connector, and PostgreSQL JDBC
+42.7.4. The `foreachBatch` sink creates and idempotently upserts the exact §7
+analytics tables. API analytics routes and a dashboard analytics panel remain step 7
+and are intentionally absent.
+
 ## Validate the implementation
 
 ```sh
 make check
 ```
 
-The gate runs Compose validation, Go formatting and linting, `go vet`, deterministic
-unit and schema-contract tests, real Kafka and Kafka→enricher→Postgres testcontainers
+The gate runs Compose validation, Go and Python formatting/linting (`ruff`, `black`),
+`go vet`, strict `mypy`, deterministic unit and schema-contract tests, real Kafka and Kafka→enricher→Postgres testcontainers
 integration tests, a real full-Compose Playwright browser path, scaffold checks, and
-the secret scan. Docker must be running. E2e starts an isolated Compose project,
+the secret scan. PySpark unit tests use static DataFrames and
+`pyspark.testing.assertDataFrameEqual`; its integration test uses real Kafka and
+Postgres testcontainers with `trigger(availableNow=True)`. Docker must be running. E2e starts an isolated Compose project,
 waits on health conditions, runs Chromium from a pinned Playwright image, and always
 removes its containers and volumes. No required test calls live GitHub or an LLM.
 
@@ -144,7 +163,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-There is no provider-backed LLM adapter, Spark analytics, analytics panel/API,
+There is no provider-backed LLM adapter, analytics panel/API,
 Prometheus endpoint, OpenTelemetry instrumentation, authentication, schema registry,
 or exactly-once delivery. The dashboard intentionally polls instead of using server
 push. The enricher command uses a
