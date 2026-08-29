@@ -51,3 +51,24 @@ and uses 9092 for the future Compose network clients.
 and scans repository files for common secret forms. This makes the initial gate useful
 without pretending absent Go, Python, or end-to-end suites exist. Later steps must add
 their specified linters, type checks, and tests to these same targets.
+
+## 2026-08-29: Sequential database-write/offset-commit boundary
+
+Process fetched Kafka batches one record at a time and retain remaining records in
+the consumer adapter. Each record is enriched, validated, and upserted before its
+offset is synchronously committed. This makes at-least-once ordering explicit and
+avoids losing records returned in one fetch. A failure stops the worker without
+committing the affected record.
+
+## 2026-08-29: Event schema ownership and replay behavior
+
+The enricher idempotently creates only the §7 transactional `events` table and its
+two stated indexes. It persists original Kafka JSON as JSONB and uses `ON CONFLICT
+(id) DO UPDATE`, so replayed IDs converge on one current row. Spark-owned analytics
+tables remain outside step 3.
+
+## 2026-08-29: Deterministic development enrichment
+
+Keep the exact §6.2 `LLMClient` as the provider seam and inject fixed clients in all
+tests. Until a live provider adapter is scoped, the command uses a deterministic
+static client emitting category `other`; this keeps step 3 runnable without secrets.

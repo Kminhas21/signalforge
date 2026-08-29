@@ -1,9 +1,10 @@
 # SignalForge
 
 SignalForge is a local real-time event pipeline. The current implementation covers
-`SPEC.md` §17 step 2: a Go ingester polls GitHub's public Events API, normalizes
-events, and publishes them to Kafka. Enrichment, storage, API, dashboard, and Spark
-are intentionally deferred to later build steps.
+`SPEC.md` §17 steps 2–3: a Go ingester publishes normalized GitHub events to Kafka.
+A Go enricher consumes them as group `enricher`, enriches them, and idempotently
+upserts the event and raw JSON into Postgres. API, dashboard, Spark, and a live LLM
+provider are intentionally deferred.
 
 ## Prerequisites
 
@@ -41,6 +42,22 @@ The process handles SIGTERM/SIGINT gracefully. GitHub `ETag`, `304 Not Modified`
 and `X-Poll-Interval` responses are honored. Records use the repository as their
 Kafka key and include a W3C `traceparent` header.
 
+## Run the enricher
+
+Run the transactional worker in another terminal:
+
+```sh
+export SIGNALFORGE_POSTGRES_URL='postgres://YOUR_USER:YOUR_PASSWORD@localhost:5432/YOUR_DB?sslmode=disable'
+go run ./cmd/enricher
+```
+
+`SIGNALFORGE_POSTGRES_URL` is required. Defaults consume `events.raw` from
+`localhost:29092` as group `enricher`. Override
+`SIGNALFORGE_KAFKA_BROKERS`, `SIGNALFORGE_KAFKA_TOPIC`,
+`SIGNALFORGE_KAFKA_GROUP`, and `SIGNALFORGE_POSTGRES_URL`. The worker creates the `events` schema and indexes,
+validates enrichment output, writes each event before committing its Kafka offset,
+and handles SIGTERM/SIGINT gracefully.
+
 ## Validate the implementation
 
 ```sh
@@ -48,9 +65,10 @@ make check
 ```
 
 The gate runs Compose validation, Go formatting and linting, `go vet`, deterministic
-unit and schema-contract tests, the real-Kafka testcontainers integration test, the
-scaffold checks, and the secret scan. Docker must be running. No test calls live
-GitHub; HTTP behavior uses deterministic fixtures.
+unit and schema-contract tests, real Kafka and Kafka→enricher→Postgres testcontainers
+integration tests, scaffold checks, and the secret scan. Docker must be running. No
+test calls live GitHub or an LLM; external behavior uses deterministic fixtures and
+mocks.
 
 ## Cleanup
 
@@ -60,7 +78,9 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-This step implements ingestion only. There is no enricher, Postgres persistence,
-REST API, dashboard, Spark analytics, authentication, schema registry, or
-exactly-once delivery. The GitHub public API is rate-limited and the ingester exits
-on a fetch or publish error; operational retry policy belongs to a later step.
+There is no provider-backed LLM adapter, REST API, dashboard, Spark analytics,
+authentication, schema registry, or exactly-once delivery. The command uses a
+deterministic static client; tests inject fixed mocks. Delivery is at-least-once and
+relies on the event-ID upsert for replay safety. A poison record, enrichment error,
+database error, or commit error stops the worker for operator restart; retry and
+dead-letter policy belong to a later step. GitHub's public API is rate-limited.

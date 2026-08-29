@@ -17,7 +17,7 @@ unit:
 	@go test ./...
 
 integration:
-	@go test -tags=integration ./internal/kafka -run TestProducerPublishesKnownEventToKafka -count=1
+	@go test -tags=integration ./internal/kafka ./internal/enricher -count=1
 
 secret-scan:
 	@bash scripts/secret_scan.sh
