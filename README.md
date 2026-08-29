@@ -1,15 +1,17 @@
 # SignalForge
 
-SignalForge will be a local real-time event pipeline with Go services, Kafka,
-Postgres, PySpark analytics, and a small dashboard. This commit contains only the
-repository and infrastructure scaffold from `SPEC.md` §17 step 1; Tier 0 services
-are intentionally not implemented yet.
+SignalForge is a local real-time event pipeline. The current implementation covers
+`SPEC.md` §17 step 2: a Go ingester polls GitHub's public Events API, normalizes
+events, and publishes them to Kafka. Enrichment, storage, API, dashboard, and Spark
+are intentionally deferred to later build steps.
 
 ## Prerequisites
 
 - Docker with Compose v2
 - GNU Make
 - Bash and Python 3 (used by the scaffold checks)
+- Go 1.22+
+- `golangci-lint` 1.62.2+
 
 ## Start infrastructure
 
@@ -23,15 +25,32 @@ docker compose --env-file .env -f deploy/docker-compose.yml ps
 Kafka is available to host clients at `localhost:29092`; Postgres is available at
 `localhost:5432`. Only Kafka and Postgres exist at this build stage.
 
-## Validate the scaffold
+## Run the ingester
+
+With Kafka running, defaults connect to `localhost:29092`, publish to `events.raw`,
+and poll `https://api.github.com/events` every 60 seconds. Override configuration
+with `SIGNALFORGE_SOURCE`, `SIGNALFORGE_GITHUB_URL`,
+`SIGNALFORGE_POLL_INTERVAL`, `SIGNALFORGE_KAFKA_BROKERS`, and
+`SIGNALFORGE_KAFKA_TOPIC`.
+
+```sh
+go run ./cmd/ingester
+```
+
+The process handles SIGTERM/SIGINT gracefully. GitHub `ETag`, `304 Not Modified`,
+and `X-Poll-Interval` responses are honored. Records use the repository as their
+Kafka key and include a W3C `traceparent` header.
+
+## Validate the implementation
 
 ```sh
 make check
 ```
 
-The gate validates the Compose model, shell syntax, scaffold contract, and common
-secret patterns. Language-specific checks will be added when their source trees gain
-executable code.
+The gate runs Compose validation, Go formatting and linting, `go vet`, deterministic
+unit and schema-contract tests, the real-Kafka testcontainers integration test, the
+scaffold checks, and the secret scan. Docker must be running. No test calls live
+GitHub; HTTP behavior uses deterministic fixtures.
 
 ## Cleanup
 
@@ -39,13 +58,9 @@ executable code.
 docker compose --env-file .env -f deploy/docker-compose.yml down -v
 ```
 
-## Planned layout
+## Current limitations
 
-- `cmd/` and `internal/`: Go ingester, enricher, API, and shared packages
-- `analytics/`: PySpark streaming job and tests
-- `web/`: dashboard assets and Playwright end-to-end tests
-- `deploy/`: local Compose deployment
-- `.github/workflows/`: CI gates
-
-Architecture, API shapes, demo instructions, and full operational limitations will be
-documented as their corresponding implementation steps are completed.
+This step implements ingestion only. There is no enricher, Postgres persistence,
+REST API, dashboard, Spark analytics, authentication, schema registry, or
+exactly-once delivery. The GitHub public API is rate-limited and the ingester exits
+on a fetch or publish error; operational retry policy belongs to a later step.

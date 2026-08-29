@@ -1,0 +1,45 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/signalforge/signalforge/internal/ingester"
+	sfkafka "github.com/signalforge/signalforge/internal/kafka"
+	"github.com/signalforge/signalforge/internal/source"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	cfg, err := ingester.ConfigFromEnv()
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+	github := source.NewGitHubEventsSource(&http.Client{Timeout: 15 * time.Second}, cfg.GitHubURL, cfg.PollInterval)
+	producer, err := sfkafka.NewProducer(cfg.Brokers)
+	if err != nil {
+		logger.Error("create producer", "error", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, cfg, github, producer); err != nil {
+		logger.Error("ingester stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, cfg ingester.Config, src source.EventSource, publisher ingester.Publisher) error {
+	defer publisher.Close()
+	pollInterval := func() time.Duration { return cfg.PollInterval }
+	if dynamic, ok := src.(interface{ PollInterval() time.Duration }); ok {
+		pollInterval = dynamic.PollInterval
+	}
+	return ingester.New(src, publisher, cfg.Topic, time.Now).Run(ctx, pollInterval)
+}

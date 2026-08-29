@@ -2,11 +2,33 @@
 
 ## 2026-08-29: franz-go is the planned Kafka client
 
-Use `github.com/twmb/franz-go` when the Go services are introduced. It is the client
-pinned by the specification and provides a modern API, strong performance, and clear
-consumer-group controls that fit SignalForge's at-least-once processing model. No Go
-dependency is added in this scaffold because service implementation begins in a later
-build step.
+Use pinned `github.com/twmb/franz-go` v1.18.1. It is the client selected by the
+specification and provides a modern producer API that fits SignalForge's
+at-least-once processing model.
+
+## 2026-08-29: GitHub normalization boundary
+
+Map GitHub's stable top-level `id`, `type`, `repo.name`, and `actor.login` fields to
+the normalized contract and retain the complete GitHub `payload` object under
+`payload`. This is the smallest deterministic mapping consistent with §7, preserves
+source detail for downstream consumers, and avoids coupling the ingester to each
+GitHub event subtype.
+
+## 2026-08-29: JSON Schema and tracing scope
+
+Commit a Draft 2020-12 JSON Schema and golden GitHub-derived event fixture, validating
+the fixture with a pinned schema validator. Each producer record gets a valid W3C
+`traceparent` header generated with cryptographic IDs. Full OpenTelemetry span
+creation and context extraction remain §17 step 8 work; step 2 establishes the Kafka
+wire contract without pulling observability ahead.
+
+## 2026-08-29: Kafka integration topology
+
+Use testcontainers-go v0.33.0 with `confluentinc/confluent-local:7.6.1` for the
+publish/consume integration test. The test creates its topic through Kafka's admin
+API, relies on testcontainers readiness checks rather than sleeps, and consumes from
+a known starting offset. Compose retains the separately pinned Apache Kafka image;
+the wire-level behavior under test is broker-distribution independent.
 
 ## 2026-08-29: Kafka runs in KRaft combined mode
 
