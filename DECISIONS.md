@@ -138,3 +138,16 @@ Use a 10-minute watermark before five-minute tumbling event-time windows. This
 bounds accepted lateness without deriving any test window from wall clock. Rank
 repository scores by descending count and ascending repository name so top-N ties
 are stable.
+
+## 2026-08-29: One stateful analytics query with transactional top-N materialization
+
+Spark cannot safely fan one Kafka source out to independent count and ranking queries
+while retaining the single `analytics` consumer group: shared group membership would
+split records, and ranking directly over a streaming aggregation is not a supported
+Structured Streaming topology. The job therefore expands each event into event-type
+and repository-score metric rows, performs one watermark-bounded five-minute
+stateful aggregation before `foreachBatch`, and uses update mode. The JDBC
+transaction upserts the resulting cumulative metrics, then refreshes top-N only for
+repository windows changed by that microbatch from the auxiliary
+`analytics_repo_scores` table. This preserves correct cross-microbatch state and
+deterministic top-N results without disguising a per-batch aggregation as streaming.

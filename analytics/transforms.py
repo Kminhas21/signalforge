@@ -43,3 +43,34 @@ def trending_repositories(events: DataFrame, top_n: int) -> DataFrame:
         .where(F.col("rank") <= top_n)
         .drop("rank")
     )
+
+
+def stateful_metrics(events: DataFrame) -> DataFrame:
+    """Produce the single stateful stream consumed by the JDBC sink.
+
+    Each event becomes one event-type metric and, when it has a repository, one
+    repository-score metric. Grouping those metric rows before ``foreachBatch``
+    keeps the counts in Structured Streaming state across microbatches.
+    """
+    event_types = events.select(
+        "event_time",
+        F.lit("event_type_count").alias("metric_kind"),
+        F.col("event_type").alias("metric_key"),
+    )
+    repositories = events.where(F.col("repo").isNotNull()).select(
+        "event_time",
+        F.lit("repository_score").alias("metric_kind"),
+        F.col("repo").alias("metric_key"),
+    )
+    return (
+        event_types.unionByName(repositories)
+        .groupBy(F.window("event_time", WINDOW_DURATION), "metric_kind", "metric_key")
+        .count()
+        .select(
+            F.col("window.start").alias("window_start"),
+            F.col("window.end").alias("window_end"),
+            "metric_kind",
+            "metric_key",
+            F.col("count").alias("value"),
+        )
+    )

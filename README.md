@@ -118,7 +118,10 @@ Compose starts the analytics job after Kafka and Postgres are healthy. It consum
 `events.raw` as Kafka group `analytics`, uses `ingested_at` as event time, applies a
 10-minute watermark, and computes five-minute tumbling-window event-type counts and
 top-N repositories. `SIGNALFORGE_ANALYTICS_TOP_N` defaults to 10. Checkpoints persist
-in the `spark-checkpoints` Compose volume.
+in the `spark-checkpoints` Compose volume. One stateful stream expands each event
+into count and repository-score metrics before the sink; the sink upserts those
+metrics and refreshes affected window top-N rows transactionally. Its internal
+`analytics_repo_scores` table supports this materialization and is not an API surface.
 
 The image pins Spark/PySpark 3.5.3, Scala 2.12, the exactly matching
 `org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3` connector, and PostgreSQL JDBC

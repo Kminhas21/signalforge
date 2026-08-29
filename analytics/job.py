@@ -2,13 +2,13 @@
 
 import os
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, List, cast
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
-from analytics.transforms import WATERMARK_DELAY, event_type_counts, trending_repositories
+from analytics.transforms import WATERMARK_DELAY, stateful_metrics
 
 SPARK_VERSION = "3.5.3"
 SCALA_VERSION = "2.12"
@@ -49,6 +49,8 @@ class AnalyticsConfig:
                 "SIGNALFORGE_SPARK_CHECKPOINT", "/tmp/signalforge-analytics"
             ),
             top_n=int(os.getenv("SIGNALFORGE_ANALYTICS_TOP_N", "10")),
+            topic=os.getenv("SIGNALFORGE_KAFKA_TOPIC", "events.raw"),
+            group_id=os.getenv("SIGNALFORGE_KAFKA_GROUP", "analytics"),
         )
 
 
@@ -63,11 +65,9 @@ def parse_events(kafka_rows: DataFrame) -> DataFrame:
     )
 
 
-def write_analytics_batch(batch: DataFrame, _: int, config: AnalyticsConfig) -> None:
-    """JDBC upsert seam invoked by Structured Streaming foreachBatch."""
-    counts = event_type_counts(batch)
-    trending = trending_repositories(batch, config.top_n)
-    jvm = _jvm(batch)
+def write_analytics_batch(metrics: DataFrame, _: int, config: AnalyticsConfig) -> None:
+    """Upsert stateful streaming metrics and materialize affected window top-N."""
+    jvm = _jvm(metrics)
     loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
     driver = loader.loadClass("org.postgresql.Driver").newInstance()
     properties = jvm.java.util.Properties()
@@ -89,8 +89,16 @@ def write_analytics_batch(batch: DataFrame, _: int, config: AnalyticsConfig) -> 
                  window_start TIMESTAMPTZ NOT NULL, repo TEXT NOT NULL, score BIGINT NOT NULL,
                  PRIMARY KEY (window_start, repo))""",
         )
-        _upsert_counts(connection, counts)
-        _upsert_trending(connection, trending)
+        _execute(
+            connection,
+            """CREATE TABLE IF NOT EXISTS analytics_repo_scores (
+                 window_start TIMESTAMPTZ NOT NULL, window_end TIMESTAMPTZ NOT NULL,
+                 repo TEXT NOT NULL, score BIGINT NOT NULL,
+                 PRIMARY KEY (window_start, repo))""",
+        )
+        changed_windows = _upsert_metrics(connection, metrics)
+        for window_start in changed_windows:
+            _refresh_trending(connection, metrics, window_start, config.top_n)
         connection.commit()
     except Exception:
         connection.rollback()
@@ -114,48 +122,71 @@ def run(config: AnalyticsConfig, available_now: bool = False) -> None:
         .load()
     )
     writer = (
-        parse_events(source)
+        stateful_metrics(parse_events(source))
         .writeStream.foreachBatch(
             lambda frame, batch_id: write_analytics_batch(frame, batch_id, config)
         )
         .option("checkpointLocation", config.checkpoint_location)
+        .outputMode("update")
     )
     query = writer.trigger(availableNow=True).start() if available_now else writer.start()
     query.awaitTermination()
 
 
-def _upsert_counts(connection: object, rows: DataFrame) -> None:
-    statement = connection.prepareStatement(  # type: ignore[attr-defined]
+def _upsert_metrics(connection: object, metrics: DataFrame) -> List[object]:
+    counts = connection.prepareStatement(  # type: ignore[attr-defined]
         """INSERT INTO analytics_event_counts(window_start, window_end, event_type, count)
            VALUES (?, ?, ?, ?) ON CONFLICT(window_start, event_type) DO UPDATE SET
            window_end=EXCLUDED.window_end, count=EXCLUDED.count"""
     )
+    scores = connection.prepareStatement(  # type: ignore[attr-defined]
+        """INSERT INTO analytics_repo_scores(window_start, window_end, repo, score)
+           VALUES (?, ?, ?, ?) ON CONFLICT(window_start, repo) DO UPDATE SET
+           window_end=EXCLUDED.window_end, score=EXCLUDED.score"""
+    )
+    changed_windows = []
     try:
-        for row in rows.toLocalIterator():
-            statement.setTimestamp(1, _timestamp(rows, row.window_start))
-            statement.setTimestamp(2, _timestamp(rows, row.window_end))
-            statement.setString(3, row.event_type)
-            statement.setLong(4, row["count"])
-            statement.addBatch()
-        statement.executeBatch()
+        for row in metrics.toLocalIterator():
+            target = counts if row.metric_kind == "event_type_count" else scores
+            target.setTimestamp(1, _timestamp(metrics, row.window_start))
+            target.setTimestamp(2, _timestamp(metrics, row.window_end))
+            target.setString(3, row.metric_key)
+            target.setLong(4, row.value)
+            target.addBatch()
+            if row.metric_kind == "repository_score":
+                changed_windows.append(row.window_start)
+        counts.executeBatch()
+        scores.executeBatch()
     finally:
-        statement.close()
+        counts.close()
+        scores.close()
+    return list(dict.fromkeys(changed_windows))
 
 
-def _upsert_trending(connection: object, rows: DataFrame) -> None:
-    statement = connection.prepareStatement(  # type: ignore[attr-defined]
-        """INSERT INTO analytics_trending(window_start, repo, score) VALUES (?, ?, ?)
-           ON CONFLICT(window_start, repo) DO UPDATE SET score=EXCLUDED.score"""
+def _refresh_trending(
+    connection: object, frame: DataFrame, window_start: object, top_n: int
+) -> None:
+    delete = connection.prepareStatement(  # type: ignore[attr-defined]
+        "DELETE FROM analytics_trending WHERE window_start = ?"
+    )
+    insert = connection.prepareStatement(  # type: ignore[attr-defined]
+        """INSERT INTO analytics_trending(window_start, repo, score)
+           SELECT window_start, repo, score FROM (
+             SELECT window_start, repo, score,
+                    ROW_NUMBER() OVER (ORDER BY score DESC, repo ASC) AS rank
+             FROM analytics_repo_scores WHERE window_start = ?
+           ) ranked WHERE rank <= ?"""
     )
     try:
-        for row in rows.toLocalIterator():
-            statement.setTimestamp(1, _timestamp(rows, row.window_start))
-            statement.setString(2, row.repo)
-            statement.setLong(3, row.score)
-            statement.addBatch()
-        statement.executeBatch()
+        timestamp = _timestamp(frame, window_start)
+        delete.setTimestamp(1, timestamp)
+        delete.executeUpdate()
+        insert.setTimestamp(1, timestamp)
+        insert.setInt(2, top_n)
+        insert.executeUpdate()
     finally:
-        statement.close()
+        delete.close()
+        insert.close()
 
 
 def _timestamp(frame: DataFrame, value: object) -> object:

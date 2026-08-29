@@ -55,16 +55,21 @@ pinned Chromium to assert the known ID and summary before automatic cleanup.
 
 PySpark 3.5.3 independently consumes `events.raw` as group `analytics`. JSON
 `ingested_at` is parsed as event time before an explicit 10-minute watermark is
-applied. Pure transforms form five-minute tumbling windows for event-type counts and
-repository scores; repository ties are ordered by name before selecting top-N.
+applied. One stream expands every event into event-type and repository-score metrics,
+then forms five-minute tumbling windows before the sink. This is a stateful
+Structured Streaming aggregation across microbatches, not a window computed inside
+`foreachBatch`. The transaction upserts those cumulative metrics and refreshes top-N
+from the internal `analytics_repo_scores` materialization; repository ties are ordered
+by name.
 
 The stream uses a `foreachBatch` boundary so deterministic static-DataFrame tests can
 exercise the transformations and the sink can issue PostgreSQL JDBC transactions.
-Both §7 analytics tables are created idempotently and written with `ON CONFLICT`
-upserts. A persistent Compose checkpoint provides replay recovery. The integration
-test pre-seeds real testcontainers Kafka from committed event-time fixtures, invokes
-the production query with `availableNow=True`, and asserts both Postgres tables; its
-readiness comes from connection probes rather than arbitrary sleeps.
+Both §7 analytics tables, plus the internal repository-score materialization, are
+created idempotently and written with `ON CONFLICT` upserts. A persistent Compose
+checkpoint provides replay recovery. The integration test runs the production query
+twice from the same checkpoint with more records for an earlier event-time window and
+asserts cumulative Postgres analytics; its readiness comes from connection probes
+rather than arbitrary sleeps.
 
 Spark, Scala, the Kafka connector, and JDBC versions are pinned together in the
 analytics image. Analytics endpoints and the analytics panel remain §17 step 7;
