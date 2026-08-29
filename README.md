@@ -1,10 +1,10 @@
 # SignalForge
 
-SignalForge is a local real-time event pipeline. The current implementation covers
-`SPEC.md` §17 steps 2–4: a Go ingester publishes normalized GitHub events to Kafka.
+SignalForge is a local real-time event pipeline. The current implementation completes
+Tier 0 (`SPEC.md` §17 steps 1–5): a Go ingester publishes normalized GitHub events to Kafka.
 A Go enricher consumes them as group `enricher`, enriches them, and idempotently
-upserts the event and raw JSON into Postgres. A read-only Go REST API serves those
-events. Dashboard, Spark, and a live LLM provider are intentionally deferred.
+upserts the event and raw JSON into Postgres. A Go API serves those events and a
+server-rendered dashboard polls the API to display a live enriched-event feed.
 
 ## Prerequisites
 
@@ -13,18 +13,21 @@ events. Dashboard, Spark, and a live LLM provider are intentionally deferred.
 - Bash and Python 3 (used by the scaffold checks)
 - Go 1.22+
 - `golangci-lint` 1.62.2+
+- Node.js 22+ and npm
 
-## Start infrastructure
+## Setup and start
 
 ```sh
 cp .env.example .env
 # Replace every placeholder in .env with local development values.
-docker compose --env-file .env -f deploy/docker-compose.yml up -d
+docker compose --env-file .env -f deploy/docker-compose.yml up --build -d --wait
 docker compose --env-file .env -f deploy/docker-compose.yml ps
 ```
 
 Kafka is available to host clients at `localhost:29092`; Postgres is available at
-`localhost:5432`. Only Kafka and Postgres exist at this build stage.
+`localhost:5432`; the API and dashboard are at `http://localhost:8080`. Compose starts
+application services after dependency health conditions. API health uses `/readyz`,
+which checks both Kafka and Postgres.
 
 ## Run the ingester
 
@@ -58,7 +61,7 @@ go run ./cmd/enricher
 validates enrichment output, writes each event before committing its Kafka offset,
 and handles SIGTERM/SIGINT gracefully.
 
-## Run and query the API
+## Use the API and dashboard
 
 With Kafka and Postgres running and `SIGNALFORGE_POSTGRES_URL` set, start the API:
 
@@ -69,6 +72,10 @@ go run ./cmd/api
 It listens on `:8080` by default; override this with `SIGNALFORGE_API_ADDR`. Kafka
 readiness uses `SIGNALFORGE_KAFKA_BROKERS`, defaulting to `localhost:29092`. The
 process drains in-flight HTTP requests on SIGTERM/SIGINT.
+
+Open `http://localhost:8080/` for the dashboard. Its vanilla JavaScript polls
+`GET /events?limit=50` once per second and updates the visible live feed. This is the
+same production route exercised by Playwright.
 
 The API returns `Content-Type: application/json` and supports:
 
@@ -110,9 +117,24 @@ make check
 
 The gate runs Compose validation, Go formatting and linting, `go vet`, deterministic
 unit and schema-contract tests, real Kafka and Kafka→enricher→Postgres testcontainers
-integration tests, scaffold checks, and the secret scan. Docker must be running. No
-test calls live GitHub or an LLM; external behavior uses deterministic fixtures and
-mocks.
+integration tests, a real full-Compose Playwright browser path, scaffold checks, and
+the secret scan. Docker must be running. E2e starts an isolated Compose project,
+waits on health conditions, runs Chromium from a pinned Playwright image, and always
+removes its containers and volumes. No required test calls live GitHub or an LLM.
+
+## Deterministic demo
+
+Run the full pipeline with the committed one-shot fixture:
+
+```sh
+POSTGRES_DB=signalforge POSTGRES_USER=signalforge POSTGRES_PASSWORD="${SIGNALFORGE_DEMO_DB_PASSWORD:-local-demo}" \
+SIGNALFORGE_SOURCE=fixture SIGNALFORGE_FIXTURE_PATH=/fixtures/e2e-event.json \
+docker compose --env-file .env.example -f deploy/docker-compose.yml up --build -d --wait
+```
+
+Visit `http://localhost:8080/` and look for ID `e2e-event-001` with summary
+`GitHub PushEvent event in signalforge/e2e`. GitHub remains the default source when
+`SIGNALFORGE_SOURCE` is unset.
 
 ## Cleanup
 
@@ -122,9 +144,10 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-There is no provider-backed LLM adapter, dashboard, Spark analytics, analytics API,
+There is no provider-backed LLM adapter, Spark analytics, analytics panel/API,
 Prometheus endpoint, OpenTelemetry instrumentation, authentication, schema registry,
-or exactly-once delivery. The enricher command uses a
+or exactly-once delivery. The dashboard intentionally polls instead of using server
+push. The enricher command uses a
 deterministic static client; tests inject fixed mocks. Delivery is at-least-once and
 relies on the event-ID upsert for replay safety. A poison record, enrichment error,
 database error, or commit error stops the worker for operator restart; retry and

@@ -33,5 +33,23 @@ the Postgres pool and a franz-go Kafka client, returning unavailable if either f
 SIGTERM/SIGINT cancellation triggers an HTTP shutdown window so in-flight requests
 can drain before database and Kafka clients close.
 
-Analytics endpoints remain §17 step 7. The dashboard, Spark path, OpenTelemetry, and
-Prometheus `/metrics` endpoint also remain in their explicitly later steps.
+## Dashboard and full-stack runtime
+
+The API owns an exact `GET /` route rendered with Go `html/template`; existing REST
+routes retain their §8 paths and JSON shapes. Vanilla JavaScript polls
+`GET /events?limit=50`, builds cards with DOM `textContent`, and exposes stable test
+IDs. This is both the operator UI and the real Playwright target—there is no mock
+server or separate demo page.
+
+One multi-stage Dockerfile produces separate non-root ingester, enricher, and API
+images. Compose runs Kafka 3.7.1 in KRaft mode and Postgres 16.4. Kafka health
+idempotently creates and describes `events.raw`; dependencies use health conditions,
+and API health calls `/readyz`. Startup and tests contain no arbitrary sleeps.
+
+GitHub remains the default source. The narrow `fixture` adapter reads one normalized
+JSON event and emits it once, allowing demos and e2e to avoid GitHub and an LLM. The
+blocking e2e creates an isolated Compose project, waits for all services, and uses
+pinned Chromium to assert the known ID and summary before automatic cleanup.
+
+Analytics endpoints and the analytics panel remain §17 step 7. Spark,
+OpenTelemetry, and Prometheus `/metrics` remain in their explicitly later steps.

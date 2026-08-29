@@ -89,3 +89,30 @@ Postgres and Kafka pings before deciding readiness. The API command uses franz-g
 broker ping and drains HTTP requests for up to ten seconds on SIGTERM/SIGINT. Step 4
 does not create analytics or metrics placeholders: `/analytics/*` remains step 7 and
 Prometheus `/metrics` remains step 8/Tier 2.
+
+## 2026-08-29: One production dashboard route
+
+Render the dashboard at exact route `GET /` with Go `html/template` and use vanilla
+JavaScript to poll the existing `GET /events` contract once per second. Event values
+enter nodes through `textContent`. Stable test IDs support Playwright without a mock
+page or frontend framework.
+
+## 2026-08-29: Narrow one-shot fixture source
+
+Add `SIGNALFORGE_SOURCE=fixture` plus an explicit fixture path for deterministic demos
+and e2e. It emits one normalized event once; GitHub stays the default and the source
+interface is unchanged. This avoids external dependencies without bypassing Kafka.
+
+## 2026-08-29: Compose topic readiness and application images
+
+Build all three Go commands as separate non-root targets from one pinned multi-stage
+Dockerfile. Kafka health idempotently creates and describes `events.raw`, because a
+responding broker alone is not ready for the ingester. Compose dependency conditions
+and API `/readyz` replace arbitrary startup sleeps.
+
+## 2026-08-29: Containerized Playwright gate
+
+Pin `@playwright/test` and its official browser image at 1.62.1. The gate drives the
+full host Compose stack, asserts visible ID and summary, and removes its named project
+and volumes via a shell trap. The image makes clean-checkout browser execution
+consistent between local and CI hosts.

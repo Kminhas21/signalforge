@@ -21,7 +21,12 @@ func main() {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
-	github := source.NewGitHubEventsSource(&http.Client{Timeout: 15 * time.Second}, cfg.GitHubURL, cfg.PollInterval)
+	var eventSource source.EventSource
+	if cfg.Source == "fixture" {
+		eventSource = source.NewFixtureSource(cfg.FixturePath)
+	} else {
+		eventSource = source.NewGitHubEventsSource(&http.Client{Timeout: 15 * time.Second}, cfg.GitHubURL, cfg.PollInterval)
+	}
 	producer, err := sfkafka.NewProducer(cfg.Brokers)
 	if err != nil {
 		logger.Error("create producer", "error", err)
@@ -29,7 +34,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, github, producer); err != nil {
+	if err := run(ctx, cfg, eventSource, producer); err != nil {
 		logger.Error("ingester stopped", "error", err)
 		os.Exit(1)
 	}

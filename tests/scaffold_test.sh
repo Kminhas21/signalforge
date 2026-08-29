@@ -11,6 +11,7 @@ required_files=(
   Makefile
   README.md
   deploy/docker-compose.yml
+  deploy/Dockerfile
 )
 
 required_dirs=(
@@ -42,7 +43,7 @@ import sys
 
 config = json.loads(sys.argv[1])
 services = config["services"]
-assert set(services) == {"kafka", "postgres"}, services.keys()
+assert set(services) == {"kafka", "postgres", "ingester", "enricher", "api"}, services.keys()
 assert services["postgres"]["image"].startswith("postgres:16"), services["postgres"]["image"]
 assert "healthcheck" in services["postgres"]
 assert "healthcheck" in services["kafka"]
@@ -53,6 +54,17 @@ environment = kafka["environment"]
 assert environment["KAFKA_PROCESS_ROLES"] == "broker,controller"
 assert environment["KAFKA_CONTROLLER_QUORUM_VOTERS"]
 assert "zookeeper" not in services
+
+for name in ("ingester", "enricher", "api"):
+    service = services[name]
+    assert service["build"]["dockerfile"] == "deploy/Dockerfile", service["build"]
+    assert "healthcheck" in service, name
+
+assert services["ingester"]["depends_on"]["kafka"]["condition"] == "service_healthy"
+assert services["enricher"]["depends_on"]["kafka"]["condition"] == "service_healthy"
+assert services["enricher"]["depends_on"]["postgres"]["condition"] == "service_healthy"
+assert services["api"]["depends_on"]["kafka"]["condition"] == "service_healthy"
+assert services["api"]["depends_on"]["postgres"]["condition"] == "service_healthy"
 PY
 
 grep -Eq '^check:' Makefile

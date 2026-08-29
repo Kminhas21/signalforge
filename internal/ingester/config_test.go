@@ -26,3 +26,23 @@ func TestConfigFromEnvRejectsInvalidPollInterval(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestConfigFromEnvAcceptsFixtureSource(t *testing.T) {
+	t.Setenv("SIGNALFORGE_SOURCE", "fixture")
+	t.Setenv("SIGNALFORGE_FIXTURE_PATH", "/fixtures/event.json")
+	cfg, err := ConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Source != "fixture" || cfg.FixturePath != "/fixtures/event.json" {
+		t.Fatalf("config = %#v", cfg)
+	}
+}
+
+func TestConfigFromEnvRequiresFixturePath(t *testing.T) {
+	t.Setenv("SIGNALFORGE_SOURCE", "fixture")
+	t.Setenv("SIGNALFORGE_FIXTURE_PATH", "")
+	if _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("expected error")
+	}
+}

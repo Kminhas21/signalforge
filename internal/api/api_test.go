@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,6 +49,36 @@ func TestHealthz(t *testing.T) {
 	response := request(t, NewHandler(&fakeStore{}, fakeKafka{}), "/healthz")
 	if response.Code != http.StatusOK || response.Body.String() != "{\"status\":\"ok\"}\n" {
 		t.Fatalf("response = (%d, %q)", response.Code, response.Body.String())
+	}
+}
+
+func TestDashboardIsServerRenderedPollingTarget(t *testing.T) {
+	response := request(t, NewHandler(&fakeStore{}, fakeKafka{}), "/")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if got := response.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Fatalf("content type = %q", got)
+	}
+	body := response.Body.String()
+	for _, want := range []string{
+		`<h1>SignalForge</h1>`,
+		`id="event-feed"`,
+		`data-testid="feed-status"`,
+		`fetch("/events?limit=50"`,
+		`field("event-id", event.id`,
+		`field("event-summary", event.summary`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard missing %q", want)
+		}
+	}
+}
+
+func TestDashboardDoesNotCaptureAPIRoutes(t *testing.T) {
+	response := request(t, NewHandler(&fakeStore{}, fakeKafka{}), "/not-a-route")
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
 	}
 }
 
