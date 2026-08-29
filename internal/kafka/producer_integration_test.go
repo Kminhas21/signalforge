@@ -5,7 +5,10 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,37 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
+
+func recordsFromFetches(fetches kgo.Fetches) ([]*kgo.Record, error) {
+	var fetchErrors []error
+	for _, fetchErr := range fetches.Errors() {
+		fetchErrors = append(fetchErrors, fmt.Errorf("Kafka fetch error for topic %q partition %d: %w", fetchErr.Topic, fetchErr.Partition, fetchErr.Err))
+	}
+	if err := errors.Join(fetchErrors...); err != nil {
+		return nil, err
+	}
+	return fetches.Records(), nil
+}
+
+func TestRecordsFromFetchesReportsEveryKafkaError(t *testing.T) {
+	fetches := kgo.Fetches{{Topics: []kgo.FetchTopic{{
+		Topic: "events.raw.integration",
+		Partitions: []kgo.FetchPartition{
+			{Partition: 0, Err: errors.New("first fetch failure")},
+			{Partition: 1, Err: errors.New("second fetch failure")},
+		},
+	}}}}
+
+	_, err := recordsFromFetches(fetches)
+	if err == nil {
+		t.Fatal("recordsFromFetches() error = nil, want every Kafka fetch error")
+	}
+	for _, want := range []string{"partition 0: first fetch failure", "partition 1: second fetch failure"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("recordsFromFetches() error = %q, want %q", err, want)
+		}
+	}
+}
 
 func TestProducerPublishesKnownEventToKafka(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -59,10 +93,7 @@ func TestProducerPublishesKnownEventToKafka(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer consumer.Close()
-	record, err := consumer.PollFetches(ctx).Records(), error(nil)
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
+	record, err := recordsFromFetches(consumer.PollFetches(ctx))
 	if err != nil {
 		t.Fatal(err)
 	}
