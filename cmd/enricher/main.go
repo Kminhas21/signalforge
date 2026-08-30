@@ -73,7 +73,11 @@ func main() {
 		logger.Error("configure telemetry", "error", err)
 		return
 	}
-	defer runtime.Shutdown(context.Background())
+	defer func() {
+		if err := runtime.Shutdown(context.Background()); err != nil {
+			logger.Error("shut down telemetry", "error", err)
+		}
+	}()
 	otel.SetTracerProvider(runtime.TracerProvider)
 	logger = slog.New(telemetry.TraceHandler(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg, err := loadConfig()

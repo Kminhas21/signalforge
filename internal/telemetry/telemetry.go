@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // Config controls local OpenTelemetry tracing. Tracing is off unless explicitly enabled.
@@ -84,7 +85,7 @@ type Runtime struct {
 // output, which is suitable for local development; tests inject an in-memory exporter.
 func NewRuntime(config Config, exporter sdktrace.SpanExporter) (*Runtime, error) {
 	if !config.Enabled {
-		return &Runtime{TracerProvider: trace.NewNoopTracerProvider(), Shutdown: func(context.Context) error { return nil }}, nil
+		return &Runtime{TracerProvider: noop.NewTracerProvider(), Shutdown: func(context.Context) error { return nil }}, nil
 	}
 	if exporter == nil {
 		var err error

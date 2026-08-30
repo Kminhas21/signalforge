@@ -20,7 +20,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	tracetest "go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 func TestDisabledRuntimeExportsNoSpansAndShutsDown(t *testing.T) {
@@ -48,7 +48,7 @@ func TestKafkaTraceContextLinksIngesterAndEnricherSpans(t *testing.T) {
 	otel.SetTracerProvider(runtime.TracerProvider)
 	t.Cleanup(func() {
 		_ = runtime.Shutdown(context.Background())
-		otel.SetTracerProvider(trace.NewNoopTracerProvider())
+		otel.SetTracerProvider(noop.NewTracerProvider())
 	})
 
 	publisher := &tracePublisher{}
