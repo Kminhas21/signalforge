@@ -144,7 +144,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 1"]
+      test: ["CMD-SHELL", "test -s /checkpoints/analytics/.ready && kill -0 1"]
       interval: 10s
       timeout: 3s
       retries: 12

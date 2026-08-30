@@ -155,6 +155,15 @@ pinned artifact; the mirror serves the same immutable Central coordinates. This
 repository selection is scoped to Compose analytics and the integration invocation,
 not the image or pure unit test process.
 
+## 2026-08-30: Analytics readiness follows completed Spark microbatches
+
+Compose health for analytics requires a marker written by a Spark
+`StreamingQueryListener` only after `onQueryProgress`. That callback proves the
+query has started and completed a Kafka microbatch; a live Python PID alone could
+otherwise report healthy while Ivy resolution or query initialization was still in
+progress. The marker is cleared before startup and when the query terminates, so a
+stale checkpoint volume cannot satisfy readiness after a failed restart.
+
 ## 2026-08-29: One stateful analytics query with transactional top-N materialization
 
 Spark cannot safely fan one Kafka source out to independent count and ranking queries

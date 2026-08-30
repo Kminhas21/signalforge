@@ -2,10 +2,17 @@
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, List, cast
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.streaming.listener import (
+    QueryProgressEvent,
+    QueryStartedEvent,
+    QueryTerminatedEvent,
+    StreamingQueryListener,
+)
 from pyspark.sql.types import StringType, StructField, StructType
 
 from analytics.transforms import WATERMARK_DELAY, stateful_metrics
@@ -53,6 +60,31 @@ class AnalyticsConfig:
             topic=os.getenv("SIGNALFORGE_KAFKA_TOPIC", "events.raw"),
             group_id=os.getenv("SIGNALFORGE_KAFKA_GROUP", "analytics"),
         )
+
+    @property
+    def readiness_marker(self) -> str:
+        return str(Path(self.checkpoint_location) / ".ready")
+
+
+class QueryProgressReadiness(StreamingQueryListener):
+    """Expose readiness only after Spark has completed a Kafka microbatch."""
+
+    def __init__(self, marker: str) -> None:
+        self.marker = Path(marker)
+
+    def onQueryStarted(self, event: QueryStartedEvent) -> None:
+        del event
+
+    def onQueryProgress(self, event: QueryProgressEvent) -> None:
+        del event
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.marker.with_suffix(".tmp")
+        temporary.write_text("ready\n", encoding="utf-8")
+        temporary.replace(self.marker)
+
+    def onQueryTerminated(self, event: QueryTerminatedEvent) -> None:
+        del event
+        self.marker.unlink(missing_ok=True)
 
 
 def parse_events(kafka_rows: DataFrame) -> DataFrame:
@@ -115,11 +147,14 @@ def run(config: AnalyticsConfig, available_now: bool = False) -> None:
     )
     try:
         with tracer.start_as_current_span("spark.job"):
+            readiness = QueryProgressReadiness(config.readiness_marker)
+            Path(config.readiness_marker).unlink(missing_ok=True)
             spark = (
                 SparkSession.builder.appName("signalforge-analytics")
                 .config("spark.sql.session.timeZone", "UTC")
                 .getOrCreate()
             )
+            spark.streams.addListener(readiness)
             source = (
                 spark.readStream.format("kafka")
                 .option("kafka.bootstrap.servers", config.kafka_bootstrap_servers)
@@ -136,8 +171,13 @@ def run(config: AnalyticsConfig, available_now: bool = False) -> None:
                 .option("checkpointLocation", config.checkpoint_location)
                 .outputMode("update")
             )
-            query = writer.trigger(availableNow=True).start() if available_now else writer.start()
-            query.awaitTermination()
+            try:
+                query = (
+                    writer.trigger(availableNow=True).start() if available_now else writer.start()
+                )
+                query.awaitTermination()
+            finally:
+                spark.streams.removeListener(readiness)
     finally:
         shutdown()
 
