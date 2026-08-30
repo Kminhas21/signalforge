@@ -128,6 +128,7 @@ services:
       context: ..
       dockerfile: deploy/analytics.Dockerfile
     environment:
+      PYSPARK_SUBMIT_ARGS: "--repositories https://maven-central.storage-download.googleapis.com/maven2 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.postgresql:postgresql:42.7.4 pyspark-shell"
       SIGNALFORGE_KAFKA_BROKERS: kafka:9092
       SIGNALFORGE_KAFKA_TOPIC: events.raw
       SIGNALFORGE_KAFKA_GROUP: analytics

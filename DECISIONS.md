@@ -139,6 +139,22 @@ bounds accepted lateness without deriving any test window from wall clock. Rank
 repository scores by descending count and ascending repository name so top-N ties
 are stable.
 
+## 2026-08-29: Scope Spark connector resolution to streaming execution
+
+The Kafka and PostgreSQL JDBC packages remain exactly pinned for the Compose
+analytics service and the real Kafka/Postgres integration target. They are not set
+globally in the analytics image: static-DataFrame unit tests start local Spark without
+an Ivy dependency download. A unit regression assertion guards that test process from
+inheriting `PYSPARK_SUBMIT_ARGS` package resolution, preserving clean-image
+reproducibility while retaining production and integration connector coverage.
+
+The runtime command explicitly uses the Maven Central mirror at
+`maven-central.storage-download.googleapis.com`. In the clean-gate environment,
+the default Maven Central endpoints return HTTP 429 before Ivy can resolve either
+pinned artifact; the mirror serves the same immutable Central coordinates. This
+repository selection is scoped to Compose analytics and the integration invocation,
+not the image or pure unit test process.
+
 ## 2026-08-29: One stateful analytics query with transactional top-N materialization
 
 Spark cannot safely fan one Kafka source out to independent count and ranking queries

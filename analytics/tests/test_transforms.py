@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 
 from pyspark.sql import SparkSession
@@ -14,6 +15,12 @@ EVENT_SCHEMA = StructType(
         StructField("event_time", TimestampType(), False),
     ]
 )
+
+
+def test_unit_spark_session_does_not_request_external_connector_packages(
+    spark: SparkSession,
+) -> None:
+    assert "--packages" not in os.environ.get("PYSPARK_SUBMIT_ARGS", "")
 
 
 def test_event_type_counts_use_five_minute_event_time_windows(

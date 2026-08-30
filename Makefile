@@ -1,5 +1,9 @@
 .PHONY: check lint type-check test unit integration e2e secret-scan compose-config python-image python-lint python-type-check python-unit python-integration
 
+SPARK_CONNECTOR_PACKAGES := org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.postgresql:postgresql:42.7.4
+SPARK_MAVEN_REPOSITORY := https://maven-central.storage-download.googleapis.com/maven2
+SPARK_SUBMIT_ARGS := --repositories $(SPARK_MAVEN_REPOSITORY) --packages $(SPARK_CONNECTOR_PACKAGES) pyspark-shell
+
 check: lint type-check test e2e secret-scan
 
 lint: compose-config
@@ -49,5 +53,6 @@ python-integration: python-image
 	@docker run --rm --network host \
 		-u 0 \
 		-v /var/run/docker.sock:/var/run/docker.sock \
+		-e "PYSPARK_SUBMIT_ARGS=$(SPARK_SUBMIT_ARGS)" \
 		--entrypoint python3 signalforge-analytics-test:3.5.3 \
 		-m pytest -p no:cacheprovider -m integration -q
