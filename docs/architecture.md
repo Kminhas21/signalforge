@@ -89,4 +89,17 @@ to the same UTC five-minute boundary and polls both analytics API routes. Thus t
 Playwright flow observes the real Spark/Postgres result for the synthetic event,
 without a frontend mock or a wall-clock-derived window.
 
-OpenTelemetry and Prometheus remain step 8 and are not present here.
+## OpenTelemetry tracing
+
+The small `internal/telemetry` package owns opt-in provider construction and shutdown.
+`SIGNALFORGE_OTEL_ENABLED` defaults to false; enabled local development uses a stdout
+exporter, while deterministic tests inject an in-memory exporter. Ingester spans source
+fetch and publish, the Kafka producer injects W3C `traceparent`, and the enricher
+extracts it before starting Kafka consume, LLM enrich, persistence, and commit spans.
+Thus the transactional path is one trace without requiring a collector. Spark traces
+the bounded or continuous job lifecycle as one `spark.job` span. The API also creates
+server request spans. The structured logging handler appends trace and correlation IDs
+when a span is present in context.
+
+Prometheus metrics intentionally remain Tier 2 work under §14; no metrics endpoint or
+metrics client is introduced in this tracing-only change.

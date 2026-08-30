@@ -8,7 +8,10 @@ import (
 
 	"github.com/signalforge/signalforge/internal/enrich"
 	"github.com/signalforge/signalforge/internal/source"
+	"github.com/signalforge/signalforge/internal/telemetry"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type Consumer interface {
@@ -40,20 +43,44 @@ func (s *Service) Run(ctx context.Context) error {
 		if err := json.Unmarshal(record.Value, &event); err != nil {
 			return fmt.Errorf("decode events.raw record: %w", err)
 		}
-		out, err := s.llm.Enrich(ctx, event)
+		recordCtx := telemetry.ContextWithTraceparent(ctx, recordHeader(record, "traceparent"))
+		recordCtx, consumeSpan := otel.Tracer("signalforge/enricher").Start(recordCtx, "kafka.consume")
+		consumeSpan.SetAttributes(attribute.String("messaging.system", "kafka"), attribute.String("messaging.destination.name", record.Topic))
+		enrichCtx, enrichSpan := otel.Tracer("signalforge/enricher").Start(recordCtx, "enricher.enrich")
+		out, err := s.llm.Enrich(enrichCtx, event)
+		enrichSpan.End()
 		if err != nil {
+			consumeSpan.End()
 			return fmt.Errorf("enrich event %q: %w", event.ID, err)
 		}
 		if err := out.Validate(); err != nil {
+			consumeSpan.End()
 			return fmt.Errorf("validate enrichment for event %q: %w", event.ID, err)
 		}
-		if err := s.store.Upsert(ctx, event, record.Value, out); err != nil {
+		persistCtx, persistSpan := otel.Tracer("signalforge/enricher").Start(recordCtx, "enricher.persist")
+		err = s.store.Upsert(persistCtx, event, record.Value, out)
+		persistSpan.End()
+		if err != nil {
+			consumeSpan.End()
 			return err
 		}
-		if err := s.consumer.Commit(ctx, record); err != nil {
+		commitCtx, commitSpan := otel.Tracer("signalforge/enricher").Start(recordCtx, "kafka.commit")
+		err = s.consumer.Commit(commitCtx, record)
+		commitSpan.End()
+		consumeSpan.End()
+		if err != nil {
 			return fmt.Errorf("commit event %q offset: %w", event.ID, err)
 		}
 	}
+}
+
+func recordHeader(record *kgo.Record, key string) string {
+	for _, header := range record.Headers {
+		if header.Key == key {
+			return string(header.Value)
+		}
+	}
+	return ""
 }
 
 type KafkaConsumer struct {

@@ -65,6 +65,7 @@ services:
       SIGNALFORGE_POLL_INTERVAL: ${SIGNALFORGE_POLL_INTERVAL:-60s}
       SIGNALFORGE_KAFKA_BROKERS: kafka:9092
       SIGNALFORGE_KAFKA_TOPIC: events.raw
+      SIGNALFORGE_OTEL_ENABLED: ${SIGNALFORGE_OTEL_ENABLED:-false}
     depends_on:
       kafka:
         condition: service_healthy
@@ -86,6 +87,7 @@ services:
       SIGNALFORGE_KAFKA_TOPIC: events.raw
       SIGNALFORGE_KAFKA_GROUP: enricher
       SIGNALFORGE_POSTGRES_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      SIGNALFORGE_OTEL_ENABLED: ${SIGNALFORGE_OTEL_ENABLED:-false}
     depends_on:
       kafka:
         condition: service_healthy
@@ -108,6 +110,7 @@ services:
       SIGNALFORGE_API_ADDR: :8080
       SIGNALFORGE_KAFKA_BROKERS: kafka:9092
       SIGNALFORGE_POSTGRES_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      SIGNALFORGE_OTEL_ENABLED: ${SIGNALFORGE_OTEL_ENABLED:-false}
     depends_on:
       kafka:
         condition: service_healthy
@@ -133,6 +136,7 @@ services:
       SIGNALFORGE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SIGNALFORGE_SPARK_CHECKPOINT: /checkpoints/analytics
       SIGNALFORGE_ANALYTICS_TOP_N: ${SIGNALFORGE_ANALYTICS_TOP_N:-10}
+      SIGNALFORGE_OTEL_ENABLED: ${SIGNALFORGE_OTEL_ENABLED:-false}
     depends_on:
       kafka:
         condition: service_healthy

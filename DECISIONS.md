@@ -161,3 +161,13 @@ implicit "latest" query. Counts are ordered by event type; trending rows are ord
 by score descending and repository ascending. The dashboard derives this key from the
 latest displayed event's stored `ingested_at`, keeping the historical synthetic e2e
 fixture valid and ensuring its panel polls actual API/Postgres data.
+
+## 2026-08-29: Opt-in local OpenTelemetry tracing; metrics remain Tier 2
+
+Use a small injectable telemetry runtime with tracing disabled by default and a stdout
+exporter when enabled. This permits local inspection without a collector and lets tests
+use deterministic in-memory exporters. Kafka carries the standard W3C `traceparent`
+header, preserving the ingester publish span as the remote parent of the enricher
+consume span. Spark is traced at the job lifecycle granularity. Prometheus metrics are
+explicitly deferred: §14 ranks them Tier 2, while tracing is the remaining Tier 1 scope,
+so this change deliberately adds no metrics endpoint or client dependency.

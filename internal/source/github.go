@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.opentelemetry.io/otel"
 )
 
 const maxGitHubResponseBytes = 10 << 20
@@ -28,6 +30,8 @@ func (*GitHubEventsSource) Name() string { return "github" }
 func (s *GitHubEventsSource) PollInterval() time.Duration { return s.pollInterval }
 
 func (s *GitHubEventsSource) Fetch(ctx context.Context) ([]RawEvent, error) {
+	ctx, span := otel.Tracer("signalforge/source").Start(ctx, "github.api.request")
+	defer span.End()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create GitHub request: %w", err)

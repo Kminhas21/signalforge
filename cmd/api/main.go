@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,7 +14,10 @@ import (
 
 	"github.com/signalforge/signalforge/internal/api"
 	"github.com/signalforge/signalforge/internal/store"
+	"github.com/signalforge/signalforge/internal/telemetry"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
 )
 
 type config struct {
@@ -82,20 +85,35 @@ func run(ctx context.Context, cfg config) error {
 	}
 	defer kafkaClient.Close()
 	server := &http.Server{
-		Addr: cfg.address, Handler: api.NewHandler(db, kafkaChecker{client: kafkaClient}),
+		Addr: cfg.address, Handler: otelhttp.NewHandler(api.NewHandler(db, kafkaChecker{client: kafkaClient}), "api.request"),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	return serve(ctx, server)
 }
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	telemetryConfig, err := telemetry.ConfigFromEnv("signalforge-api")
+	if err != nil {
+		logger.Error("invalid telemetry configuration", "error", err)
+		return
+	}
+	runtime, err := telemetry.NewRuntime(telemetryConfig, nil)
+	if err != nil {
+		logger.Error("configure telemetry", "error", err)
+		return
+	}
+	defer runtime.Shutdown(context.Background())
+	otel.SetTracerProvider(runtime.TracerProvider)
+	logger = slog.New(telemetry.TraceHandler(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg, err := loadConfig()
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("invalid configuration", "error", err)
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg); err != nil {
-		log.Fatal(err)
+		logger.Error("API stopped", "error", err)
 	}
 }

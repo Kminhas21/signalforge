@@ -9,6 +9,7 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
 from analytics.transforms import WATERMARK_DELAY, stateful_metrics
+from analytics.telemetry import configure_tracing
 
 SPARK_VERSION = "3.5.3"
 SCALA_VERSION = "2.12"
@@ -108,29 +109,37 @@ def write_analytics_batch(metrics: DataFrame, _: int, config: AnalyticsConfig) -
 
 
 def run(config: AnalyticsConfig, available_now: bool = False) -> None:
-    spark = (
-        SparkSession.builder.appName("signalforge-analytics")
-        .config("spark.sql.session.timeZone", "UTC")
-        .getOrCreate()
+    tracer, shutdown = configure_tracing(
+        os.getenv("SIGNALFORGE_OTEL_ENABLED", "false").lower() == "true",
+        "signalforge-analytics",
     )
-    source = (
-        spark.readStream.format("kafka")
-        .option("kafka.bootstrap.servers", config.kafka_bootstrap_servers)
-        .option("subscribe", config.topic)
-        .option("startingOffsets", "earliest")
-        .option("kafka.group.id", config.group_id)
-        .load()
-    )
-    writer = (
-        stateful_metrics(parse_events(source))
-        .writeStream.foreachBatch(
-            lambda frame, batch_id: write_analytics_batch(frame, batch_id, config)
-        )
-        .option("checkpointLocation", config.checkpoint_location)
-        .outputMode("update")
-    )
-    query = writer.trigger(availableNow=True).start() if available_now else writer.start()
-    query.awaitTermination()
+    try:
+        with tracer.start_as_current_span("spark.job"):
+            spark = (
+                SparkSession.builder.appName("signalforge-analytics")
+                .config("spark.sql.session.timeZone", "UTC")
+                .getOrCreate()
+            )
+            source = (
+                spark.readStream.format("kafka")
+                .option("kafka.bootstrap.servers", config.kafka_bootstrap_servers)
+                .option("subscribe", config.topic)
+                .option("startingOffsets", "earliest")
+                .option("kafka.group.id", config.group_id)
+                .load()
+            )
+            writer = (
+                stateful_metrics(parse_events(source))
+                .writeStream.foreachBatch(
+                    lambda frame, batch_id: write_analytics_batch(frame, batch_id, config)
+                )
+                .option("checkpointLocation", config.checkpoint_location)
+                .outputMode("update")
+            )
+            query = writer.trigger(availableNow=True).start() if available_now else writer.start()
+            query.awaitTermination()
+    finally:
+        shutdown()
 
 
 def _upsert_metrics(connection: object, metrics: DataFrame) -> List[object]:

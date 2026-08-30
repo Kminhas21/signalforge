@@ -6,6 +6,8 @@ ENV PYTHONPATH=/opt/spark/python/lib/py4j-0.10.9.7-src.zip:/opt/spark/python \
     PYSPARK_SUBMIT_ARGS="--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3,org.postgresql:postgresql:42.7.4 pyspark-shell"
 RUN pip install --no-cache-dir \
       black==24.8.0 \
+	  opentelemetry-api==1.27.0 \
+	  opentelemetry-sdk==1.27.0 \
       kafka-python==2.0.2 \
       mypy==1.11.2 \
       pandas==2.0.3 \

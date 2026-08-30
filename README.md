@@ -157,6 +157,18 @@ the Spark-generated `window_start` key.
 
 ## Validate the implementation
 
+## Tracing
+
+Tracing is disabled by default. Set `SIGNALFORGE_OTEL_ENABLED=true` (including when
+running Compose) to emit local JSON OpenTelemetry spans to service stdout. The Go
+ingester injects W3C `traceparent` into Kafka records and the enricher extracts it, so
+source fetch, publish, consume, enrichment, persistence, and commit remain in one
+trace. Spark emits one `spark.job` span for each job lifecycle. Structured log entries
+made with a traced context include `trace_id` and `correlation_id`.
+
+Prometheus metrics are deliberately deferred to Tier 2 (§14); this change does not add
+a `/metrics` endpoint or metrics dependencies.
+
 ```sh
 make check
 ```
@@ -192,8 +204,8 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-There is no provider-backed LLM adapter, Prometheus endpoint, OpenTelemetry
-instrumentation, authentication, schema registry,
+There is no provider-backed LLM adapter, Prometheus endpoint (metrics are deferred to
+Tier 2), authentication, schema registry,
 or exactly-once delivery. The dashboard intentionally polls instead of using server
 push. The enricher command uses a
 deterministic static client; tests inject fixed mocks. Delivery is at-least-once and

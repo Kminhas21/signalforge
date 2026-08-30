@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/signalforge/signalforge/internal/source"
+	"go.opentelemetry.io/otel"
 )
 
 type Publisher interface {
@@ -25,14 +26,21 @@ func New(src source.EventSource, publisher Publisher, topic string, now func() t
 }
 
 func (i *Ingester) PollOnce(ctx context.Context) error {
-	events, err := i.source.Fetch(ctx)
+	ctx, span := otel.Tracer("signalforge/ingester").Start(ctx, "ingester.poll")
+	defer span.End()
+	fetchCtx, fetchSpan := otel.Tracer("signalforge/ingester").Start(ctx, "ingester.source.fetch")
+	events, err := i.source.Fetch(fetchCtx)
+	fetchSpan.End()
 	if err != nil {
 		return fmt.Errorf("fetch %s events: %w", i.source.Name(), err)
 	}
 	for _, event := range events {
 		event.Source = i.source.Name()
 		event.IngestedAt = i.now().UTC()
-		if err := i.publisher.Publish(ctx, i.topic, event); err != nil {
+		publishCtx, publishSpan := otel.Tracer("signalforge/ingester").Start(ctx, "ingester.publish")
+		err := i.publisher.Publish(publishCtx, i.topic, event)
+		publishSpan.End()
+		if err != nil {
 			return fmt.Errorf("publish event %s: %w", event.ID, err)
 		}
 	}

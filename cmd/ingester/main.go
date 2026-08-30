@@ -12,10 +12,25 @@ import (
 	"github.com/signalforge/signalforge/internal/ingester"
 	sfkafka "github.com/signalforge/signalforge/internal/kafka"
 	"github.com/signalforge/signalforge/internal/source"
+	"github.com/signalforge/signalforge/internal/telemetry"
+	"go.opentelemetry.io/otel"
 )
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	telemetryConfig, err := telemetry.ConfigFromEnv("signalforge-ingester")
+	if err != nil {
+		logger.Error("invalid telemetry configuration", "error", err)
+		os.Exit(1)
+	}
+	runtime, err := telemetry.NewRuntime(telemetryConfig, nil)
+	if err != nil {
+		logger.Error("configure telemetry", "error", err)
+		os.Exit(1)
+	}
+	defer runtime.Shutdown(context.Background())
+	otel.SetTracerProvider(runtime.TracerProvider)
+	logger = slog.New(telemetry.TraceHandler(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg, err := ingester.ConfigFromEnv()
 	if err != nil {
 		logger.Error("invalid configuration", "error", err)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/signalforge/signalforge/internal/source"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func header(headers []kgo.RecordHeader, key string) string {
@@ -19,6 +20,27 @@ func header(headers []kgo.RecordHeader, key string) string {
 		}
 	}
 	return ""
+}
+
+func TestMessageForEventInjectsCallingSpanTraceparent(t *testing.T) {
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled,
+	}))
+	message, err := MessageForEvent(ctx, "events.raw", source.RawEvent{ID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := header(message.Headers, "traceparent"), "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"; got != want {
+		t.Fatalf("traceparent = %q, want %q", got, want)
+	}
 }
 func validTraceparent(value string) bool {
 	return regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-01$`).MatchString(value)

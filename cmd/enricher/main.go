@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -13,6 +13,8 @@ import (
 	"github.com/signalforge/signalforge/internal/enrich"
 	"github.com/signalforge/signalforge/internal/enricher"
 	"github.com/signalforge/signalforge/internal/store"
+	"github.com/signalforge/signalforge/internal/telemetry"
+	"go.opentelemetry.io/otel"
 )
 
 type config struct {
@@ -60,13 +62,28 @@ func run(ctx context.Context, cfg config) error {
 }
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	telemetryConfig, err := telemetry.ConfigFromEnv("signalforge-enricher")
+	if err != nil {
+		logger.Error("invalid telemetry configuration", "error", err)
+		return
+	}
+	runtime, err := telemetry.NewRuntime(telemetryConfig, nil)
+	if err != nil {
+		logger.Error("configure telemetry", "error", err)
+		return
+	}
+	defer runtime.Shutdown(context.Background())
+	otel.SetTracerProvider(runtime.TracerProvider)
+	logger = slog.New(telemetry.TraceHandler(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg, err := loadConfig()
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("invalid configuration", "error", err)
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {
-		log.Fatal(err)
+		logger.Error("enricher stopped", "error", err)
 	}
 }
