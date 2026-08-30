@@ -72,5 +72,21 @@ asserts cumulative Postgres analytics; its readiness comes from connection probe
 rather than arbitrary sleeps.
 
 Spark, Scala, the Kafka connector, and JDBC versions are pinned together in the
-analytics image. Analytics endpoints and the analytics panel remain §17 step 7;
+analytics image.
+
+## Analytics API and dashboard panel
+
+The Go API reads the Spark-owned tables without calculating or altering aggregates.
+`GET /analytics/counts` requires one exact UTC five-minute `window_start` key and
+returns rows ordered by `event_type ASC`; `GET /analytics/trending` uses the same key
+and returns `score DESC, repo ASC`. The strict `YYYY-MM-DDTHH:MM:00Z` query format
+rejects offsets, fractional seconds, non-aligned timestamps, and repeated or missing
+parameters, so a request selects one unambiguous Spark window.
+
+The server-rendered dashboard keeps the live feed and analytics panel separate. After
+each feed refresh, browser JavaScript floors the newest visible event's `ingested_at`
+to the same UTC five-minute boundary and polls both analytics API routes. Thus the
+Playwright flow observes the real Spark/Postgres result for the synthetic event,
+without a frontend mock or a wall-clock-derived window.
+
 OpenTelemetry and Prometheus remain step 8 and are not present here.

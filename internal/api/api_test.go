@@ -15,11 +15,16 @@ import (
 type fakeStore struct {
 	events    []Event
 	event     Event
+	counts    []AnalyticsEventCount
+	trending  []TrendingRepository
 	listErr   error
 	getErr    error
+	countsErr error
+	trendErr  error
 	pingErr   error
 	gotFilter EventFilter
 	gotID     string
+	gotWindow time.Time
 }
 
 func (f *fakeStore) ListEvents(_ context.Context, filter EventFilter) ([]Event, error) {
@@ -30,6 +35,16 @@ func (f *fakeStore) ListEvents(_ context.Context, filter EventFilter) ([]Event, 
 func (f *fakeStore) GetEvent(_ context.Context, id string) (Event, error) {
 	f.gotID = id
 	return f.event, f.getErr
+}
+
+func (f *fakeStore) ListAnalyticsEventCounts(_ context.Context, window time.Time) ([]AnalyticsEventCount, error) {
+	f.gotWindow = window
+	return f.counts, f.countsErr
+}
+
+func (f *fakeStore) ListTrendingRepositories(_ context.Context, window time.Time) ([]TrendingRepository, error) {
+	f.gotWindow = window
+	return f.trending, f.trendErr
 }
 
 func (f *fakeStore) Ping(context.Context) error { return f.pingErr }
@@ -68,10 +83,85 @@ func TestDashboardIsServerRenderedPollingTarget(t *testing.T) {
 		`fetch("/events?limit=50"`,
 		`field("event-id", event.id`,
 		`field("event-summary", event.summary`,
+		`id="analytics-panel"`,
+		`data-testid="analytics-status"`,
+		`fetch("/analytics/counts?window=" + encodeURIComponent(window)`,
+		`fetch("/analytics/trending?window=" + encodeURIComponent(window)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard missing %q", want)
 		}
+	}
+}
+
+func TestAnalyticsCountsUsesExactWindowAndReturnsStoredOrder(t *testing.T) {
+	window := time.Date(2024, 1, 2, 3, 0, 0, 0, time.UTC)
+	store := &fakeStore{counts: []AnalyticsEventCount{
+		{WindowStart: window, WindowEnd: window.Add(5 * time.Minute), EventType: "IssueCommentEvent", Count: 1},
+		{WindowStart: window, WindowEnd: window.Add(5 * time.Minute), EventType: "PushEvent", Count: 2},
+	}}
+	response := request(t, NewHandler(store, fakeKafka{}), "/analytics/counts?window=2024-01-02T03:00:00Z")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if !store.gotWindow.Equal(window) {
+		t.Fatalf("window = %s, want %s", store.gotWindow, window)
+	}
+	var body struct {
+		Counts []AnalyticsEventCount `json:"counts"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(body.Counts, store.counts) {
+		t.Fatalf("counts = %#v, want %#v", body.Counts, store.counts)
+	}
+}
+
+func TestAnalyticsTrendingUsesExactWindowAndReturnsStoredOrder(t *testing.T) {
+	window := time.Date(2024, 1, 2, 3, 0, 0, 0, time.UTC)
+	store := &fakeStore{trending: []TrendingRepository{
+		{WindowStart: window, Repo: "acme/widget", Score: 2},
+		{WindowStart: window, Repo: "signalforge/e2e", Score: 1},
+	}}
+	response := request(t, NewHandler(store, fakeKafka{}), "/analytics/trending?window=2024-01-02T03:00:00Z")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if !store.gotWindow.Equal(window) {
+		t.Fatalf("window = %s, want %s", store.gotWindow, window)
+	}
+	var body struct {
+		Trending []TrendingRepository `json:"trending"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(body.Trending, store.trending) {
+		t.Fatalf("trending = %#v, want %#v", body.Trending, store.trending)
+	}
+}
+
+func TestAnalyticsWindowValidation(t *testing.T) {
+	for _, target := range []string{
+		"/analytics/counts", "/analytics/counts?window=2024-01-02T03:00:00Z&window=2024-01-02T03:05:00Z",
+		"/analytics/counts?window=2024-01-02T03:01:00Z", "/analytics/counts?window=2024-01-02T03:00:01Z",
+		"/analytics/counts?window=2024-01-02T03:00:00%2B01:00", "/analytics/counts?window=not-a-time",
+		"/analytics/trending", "/analytics/trending?window=2024-01-02T03:00:00.000Z",
+	} {
+		t.Run(target, func(t *testing.T) {
+			if response := request(t, NewHandler(&fakeStore{}, fakeKafka{}), target); response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", response.Code)
+			}
+		})
+	}
+}
+
+func TestAnalyticsStoreFailuresAreInternalErrors(t *testing.T) {
+	counts := request(t, NewHandler(&fakeStore{countsErr: errors.New("query")}, fakeKafka{}), "/analytics/counts?window=2024-01-02T03:00:00Z")
+	trending := request(t, NewHandler(&fakeStore{trendErr: errors.New("query")}, fakeKafka{}), "/analytics/trending?window=2024-01-02T03:00:00Z")
+	if counts.Code != http.StatusInternalServerError || trending.Code != http.StatusInternalServerError {
+		t.Fatalf("statuses = (%d, %d)", counts.Code, trending.Code)
 	}
 }
 

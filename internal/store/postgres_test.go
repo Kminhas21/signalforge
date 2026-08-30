@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSchemaContainsEventsTableAndIndexes(t *testing.T) {
@@ -18,6 +19,29 @@ func TestSchemaContainsEventsTableAndIndexes(t *testing.T) {
 		if !strings.Contains(Schema, fragment) {
 			t.Errorf("Schema missing %q", fragment)
 		}
+	}
+}
+
+func TestAnalyticsQueriesUseWindowKeyAndDeterministicOrdering(t *testing.T) {
+	window := time.Date(2024, 1, 2, 3, 0, 0, 0, time.UTC)
+	for name, query := range map[string]string{
+		"counts":   analyticsEventCountsQuery,
+		"trending": analyticsTrendingQuery,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(query, "WHERE window_start = $1") {
+				t.Fatalf("query lacks window key: %s", query)
+			}
+			if name == "counts" && !strings.Contains(query, "ORDER BY event_type ASC") {
+				t.Fatalf("counts ordering missing: %s", query)
+			}
+			if name == "trending" && !strings.Contains(query, "ORDER BY score DESC, repo ASC") {
+				t.Fatalf("trending ordering missing: %s", query)
+			}
+		})
+	}
+	if window.IsZero() {
+		t.Fatal("fixture window must be non-zero")
 	}
 }
 

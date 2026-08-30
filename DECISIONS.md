@@ -151,3 +151,13 @@ transaction upserts the resulting cumulative metrics, then refreshes top-N only 
 repository windows changed by that microbatch from the auxiliary
 `analytics_repo_scores` table. This preserves correct cross-microbatch state and
 deterministic top-N results without disguising a per-batch aggregation as streaming.
+
+## 2026-08-29: Exact analytics window query key
+
+Require exactly one `window` query parameter in `YYYY-MM-DDTHH:MM:00Z` form, with a
+UTC minute divisible by five. Spark stores five-minute UTC `window_start` values, so
+this is a direct, unambiguous table key rather than a range, local-time conversion, or
+implicit "latest" query. Counts are ordered by event type; trending rows are ordered
+by score descending and repository ascending. The dashboard derives this key from the
+latest displayed event's stored `ingested_at`, keeping the historical synthetic e2e
+fixture valid and ensuring its panel polls actual API/Postgres data.

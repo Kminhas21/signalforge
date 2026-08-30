@@ -71,7 +71,28 @@ type EventFilter struct {
 	Limit int
 }
 
+// AnalyticsEventCount is a stored event-type aggregate for one five-minute window.
+type AnalyticsEventCount struct {
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	EventType   string    `json:"event_type"`
+	Count       int64     `json:"count"`
+}
+
+// TrendingRepository is a stored repository score for one five-minute window.
+type TrendingRepository struct {
+	WindowStart time.Time `json:"window_start"`
+	Repo        string    `json:"repo"`
+	Score       int64     `json:"score"`
+}
+
 const eventColumns = `id, source, event_type, repo, actor, raw, category, summary, tags, ingested_at, enriched_at`
+
+const analyticsEventCountsQuery = `SELECT window_start, window_end, event_type, count
+FROM analytics_event_counts WHERE window_start = $1 ORDER BY event_type ASC`
+
+const analyticsTrendingQuery = `SELECT window_start, repo, score
+FROM analytics_trending WHERE window_start = $1 ORDER BY score DESC, repo ASC`
 
 func Open(ctx context.Context, databaseURL string) (*Postgres, error) {
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -154,6 +175,46 @@ func (p *Postgres) GetEvent(ctx context.Context, id string) (Event, error) {
 		return Event{}, fmt.Errorf("get event %q: %w", id, err)
 	}
 	return event, nil
+}
+
+func (p *Postgres) ListAnalyticsEventCounts(ctx context.Context, window time.Time) ([]AnalyticsEventCount, error) {
+	rows, err := p.pool.Query(ctx, analyticsEventCountsQuery, window)
+	if err != nil {
+		return nil, fmt.Errorf("list analytics event counts: %w", err)
+	}
+	defer rows.Close()
+	counts := make([]AnalyticsEventCount, 0)
+	for rows.Next() {
+		var count AnalyticsEventCount
+		if err := rows.Scan(&count.WindowStart, &count.WindowEnd, &count.EventType, &count.Count); err != nil {
+			return nil, fmt.Errorf("scan analytics event count: %w", err)
+		}
+		counts = append(counts, count)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list analytics event counts: %w", err)
+	}
+	return counts, nil
+}
+
+func (p *Postgres) ListTrendingRepositories(ctx context.Context, window time.Time) ([]TrendingRepository, error) {
+	rows, err := p.pool.Query(ctx, analyticsTrendingQuery, window)
+	if err != nil {
+		return nil, fmt.Errorf("list trending repositories: %w", err)
+	}
+	defer rows.Close()
+	trending := make([]TrendingRepository, 0)
+	for rows.Next() {
+		var repository TrendingRepository
+		if err := rows.Scan(&repository.WindowStart, &repository.Repo, &repository.Score); err != nil {
+			return nil, fmt.Errorf("scan trending repository: %w", err)
+		}
+		trending = append(trending, repository)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list trending repositories: %w", err)
+	}
+	return trending, nil
 }
 
 type eventScanner interface{ Scan(...any) error }

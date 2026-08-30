@@ -126,8 +126,34 @@ metrics and refreshes affected window top-N rows transactionally. Its internal
 The image pins Spark/PySpark 3.5.3, Scala 2.12, the exactly matching
 `org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.3` connector, and PostgreSQL JDBC
 42.7.4. The `foreachBatch` sink creates and idempotently upserts the exact §7
-analytics tables. API analytics routes and a dashboard analytics panel remain step 7
-and are intentionally absent.
+analytics tables.
+
+## Analytics API and dashboard
+
+The dashboard polls the live feed once per second. When an event is visible, it derives
+that event's five-minute UTC window from `ingested_at` and polls both analytics routes;
+the panel therefore queries the same stored Spark output rather than a mocked browser
+response.
+
+`window` is required exactly once on both analytics routes. It must be a UTC,
+five-minute window start in this exact RFC 3339 form: `YYYY-MM-DDTHH:MM:00Z`, with the
+minute divisible by five. Offsets, fractional seconds, non-aligned values, missing
+values, and repeated `window` parameters return HTTP 400. This format maps directly to
+the Spark-generated `window_start` key.
+
+- `GET /analytics/counts?window=2024-01-02T03:00:00Z` returns counts in ascending
+  `event_type` order:
+
+  ```json
+  {"counts":[{"window_start":"2024-01-02T03:00:00Z","window_end":"2024-01-02T03:05:00Z","event_type":"PushEvent","count":1}]}
+  ```
+
+- `GET /analytics/trending?window=2024-01-02T03:00:00Z` returns repositories by
+  descending score, then ascending repository name:
+
+  ```json
+  {"trending":[{"window_start":"2024-01-02T03:00:00Z","repo":"signalforge/e2e","score":1}]}
+  ```
 
 ## Validate the implementation
 
@@ -155,8 +181,8 @@ docker compose --env-file .env.example -f deploy/docker-compose.yml up --build -
 ```
 
 Visit `http://localhost:8080/` and look for ID `e2e-event-001` with summary
-`GitHub PushEvent event in signalforge/e2e`. GitHub remains the default source when
-`SIGNALFORGE_SOURCE` is unset.
+`GitHub PushEvent event in signalforge/e2e`, then the Analytics panel count
+`PushEvent: 1`. GitHub remains the default source when `SIGNALFORGE_SOURCE` is unset.
 
 ## Cleanup
 
@@ -166,8 +192,8 @@ docker compose --env-file .env -f deploy/docker-compose.yml down -v
 
 ## Current limitations
 
-There is no provider-backed LLM adapter, analytics panel/API,
-Prometheus endpoint, OpenTelemetry instrumentation, authentication, schema registry,
+There is no provider-backed LLM adapter, Prometheus endpoint, OpenTelemetry
+instrumentation, authentication, schema registry,
 or exactly-once delivery. The dashboard intentionally polls instead of using server
 push. The enricher command uses a
 deterministic static client; tests inject fixed mocks. Delivery is at-least-once and

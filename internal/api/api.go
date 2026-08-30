@@ -7,18 +7,23 @@ import (
 	"html/template"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/signalforge/signalforge/internal/store"
 )
 
 type Event = store.Event
 type EventFilter = store.EventFilter
+type AnalyticsEventCount = store.AnalyticsEventCount
+type TrendingRepository = store.TrendingRepository
 
 var ErrNotFound = store.ErrNotFound
 
 type EventStore interface {
 	ListEvents(context.Context, EventFilter) ([]Event, error)
 	GetEvent(context.Context, string) (Event, error)
+	ListAnalyticsEventCounts(context.Context, time.Time) ([]AnalyticsEventCount, error)
+	ListTrendingRepositories(context.Context, time.Time) ([]TrendingRepository, error)
 	Ping(context.Context) error
 }
 
@@ -46,15 +51,26 @@ var dashboard = template.Must(template.New("dashboard").Parse(`<!doctype html>
     article { background: #151d31; border-left: .25rem solid #22d3ee; border-radius: .25rem; padding: 1rem; }
     .meta { color: #94a3b8; font-size: .85rem; }
     [data-testid="feed-status"] { color: #a5f3fc; }
+    #analytics-panel { border-top: 1px solid #334155; margin-top: 1.5rem; padding-top: 1rem; }
+    #analytics-counts, #analytics-trending { display: grid; gap: .4rem; padding: 0; }
   </style>
 </head>
 <body>
   <header><h1>SignalForge</h1><p>Live enriched-event feed</p></header>
   <p data-testid="feed-status" role="status">Connecting…</p>
   <main id="event-feed" aria-live="polite"></main>
+  <section id="analytics-panel" aria-labelledby="analytics-heading">
+    <h2 id="analytics-heading">Analytics</h2>
+    <p data-testid="analytics-status" role="status">Waiting for event window…</p>
+    <h3>Event counts</h3><div id="analytics-counts" aria-live="polite"></div>
+    <h3>Trending repositories</h3><div id="analytics-trending" aria-live="polite"></div>
+  </section>
   <script>
     const feed = document.querySelector("#event-feed");
     const status = document.querySelector('[data-testid="feed-status"]');
+    const analyticsStatus = document.querySelector('[data-testid="analytics-status"]');
+    const counts = document.querySelector("#analytics-counts");
+    const trending = document.querySelector("#analytics-trending");
     function field(testId, value, className) {
       const node = document.createElement("div");
       node.dataset.testid = testId;
@@ -73,11 +89,38 @@ var dashboard = template.Must(template.New("dashboard").Parse(`<!doctype html>
       }));
       status.textContent = events.length ? "Showing " + events.length + " enriched event(s)" : "Waiting for enriched events…";
     }
+    function windowFor(event) {
+      const date = new Date(event.ingested_at);
+      date.setUTCMinutes(Math.floor(date.getUTCMinutes() / 5) * 5, 0, 0);
+      return date.toISOString().replace(".000Z", "Z");
+    }
+    function renderAnalytics(countRows, trendingRows) {
+      counts.replaceChildren(...countRows.map((row) => field("analytics-count", row.event_type + ": " + row.count)));
+      trending.replaceChildren(...trendingRows.map((row) => field("trending-repository", row.repo + ": " + row.score)));
+      analyticsStatus.textContent = countRows.length ? "Showing analytics for " + countRows[0].window_start : "No analytics for this window yet";
+    }
+    async function refreshAnalytics(events) {
+      if (!events.length) return;
+      const window = windowFor(events[0]);
+      try {
+        const [countsResponse, trendingResponse] = await Promise.all([
+          fetch("/analytics/counts?window=" + encodeURIComponent(window), { headers: { "Accept": "application/json" } }),
+          fetch("/analytics/trending?window=" + encodeURIComponent(window), { headers: { "Accept": "application/json" } }),
+        ]);
+        if (!countsResponse.ok || !trendingResponse.ok) throw new Error("analytics request failed");
+        const [countBody, trendingBody] = await Promise.all([countsResponse.json(), trendingResponse.json()]);
+        renderAnalytics(countBody.counts, trendingBody.trending);
+      } catch (error) {
+        analyticsStatus.textContent = "Analytics unavailable; retrying…";
+      }
+    }
     async function refresh() {
       try {
         const response = await fetch("/events?limit=50", { headers: { "Accept": "application/json" } });
         if (!response.ok) throw new Error("events request failed: " + response.status);
-        render((await response.json()).events);
+        const events = (await response.json()).events;
+        render(events);
+        refreshAnalytics(events);
       } catch (error) {
         status.textContent = "Event feed unavailable; retrying…";
       }
@@ -96,7 +139,59 @@ func NewHandler(store EventStore, kafka ReadinessChecker) http.Handler {
 	mux.HandleFunc("GET /readyz", h.readyz)
 	mux.HandleFunc("GET /events", h.listEvents)
 	mux.HandleFunc("GET /events/{id}", h.getEvent)
+	mux.HandleFunc("GET /analytics/counts", h.analyticsCounts)
+	mux.HandleFunc("GET /analytics/trending", h.analyticsTrending)
 	return mux
+}
+
+func (h *handler) analyticsCounts(w http.ResponseWriter, r *http.Request) {
+	window, ok := parseWindow(w, r)
+	if !ok {
+		return
+	}
+	counts, err := h.store.ListAnalyticsEventCounts(r.Context(), window)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list analytics event counts")
+		return
+	}
+	if counts == nil {
+		counts = []AnalyticsEventCount{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Counts []AnalyticsEventCount `json:"counts"`
+	}{Counts: counts})
+}
+
+func (h *handler) analyticsTrending(w http.ResponseWriter, r *http.Request) {
+	window, ok := parseWindow(w, r)
+	if !ok {
+		return
+	}
+	trending, err := h.store.ListTrendingRepositories(r.Context(), window)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list trending repositories")
+		return
+	}
+	if trending == nil {
+		trending = []TrendingRepository{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Trending []TrendingRepository `json:"trending"`
+	}{Trending: trending})
+}
+
+func parseWindow(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	values, present := r.URL.Query()["window"]
+	if !present || len(values) != 1 {
+		writeError(w, http.StatusBadRequest, "window must be one UTC five-minute start in RFC3339 format")
+		return time.Time{}, false
+	}
+	window, err := time.Parse("2006-01-02T15:04:05Z", values[0])
+	if err != nil || values[0] != window.Format("2006-01-02T15:04:05Z") || window.Second() != 0 || window.Nanosecond() != 0 || window.Minute()%5 != 0 {
+		writeError(w, http.StatusBadRequest, "window must be one UTC five-minute start in RFC3339 format")
+		return time.Time{}, false
+	}
+	return window, true
 }
 
 func (h *handler) dashboard(w http.ResponseWriter, _ *http.Request) {

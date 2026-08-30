@@ -10,4 +10,8 @@ test("synthetic event flows through Kafka and Postgres into the live dashboard",
   await expect(event.getByTestId("event-summary")).toHaveText(
     "GitHub PushEvent event in signalforge/e2e"
   );
+
+  await expect(page.getByTestId("analytics-count")).toHaveText("PushEvent: 1", {
+    timeout: 45_000,
+  });
 });
