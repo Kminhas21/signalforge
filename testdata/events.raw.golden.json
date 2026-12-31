@@ -1,0 +1,9 @@
+{
+  "id": "1234567890",
+  "source": "github",
+  "event_type": "PushEvent",
+  "repo": "acme/widget",
+  "actor": "octocat",
+  "payload": {"size": 1, "ref": "refs/heads/main"},
+  "ingested_at": "2024-01-02T03:04:05Z"
+}

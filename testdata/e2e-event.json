@@ -1,0 +1,9 @@
+{
+  "id": "e2e-event-001",
+  "source": "fixture",
+  "event_type": "PushEvent",
+  "repo": "signalforge/e2e",
+  "actor": "fixture-actor",
+  "payload": {"ref": "refs/heads/main", "commits": 1},
+  "ingested_at": "2024-01-02T03:04:05Z"
+}

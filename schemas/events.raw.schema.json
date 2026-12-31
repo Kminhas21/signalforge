@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://signalforge.local/schemas/events.raw.schema.json",
+  "title": "SignalForge raw event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "source", "event_type", "repo", "actor", "payload", "ingested_at"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "minLength": 1},
+    "event_type": {"type": "string", "minLength": 1},
+    "repo": {"type": "string"},
+    "actor": {"type": "string"},
+    "payload": {"type": "object"},
+    "ingested_at": {"type": "string", "format": "date-time"}
+  }
+}

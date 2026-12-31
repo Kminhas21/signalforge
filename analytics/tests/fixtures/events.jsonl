@@ -1,0 +1,4 @@
+{"id":"spark-1","source":"github","event_type":"PushEvent","repo":"acme/alpha","actor":"octocat","payload":{},"ingested_at":"2026-08-29T12:01:00Z"}
+{"id":"spark-2","source":"github","event_type":"PushEvent","repo":"acme/alpha","actor":"hubot","payload":{},"ingested_at":"2026-08-29T12:02:00Z"}
+{"id":"spark-3","source":"github","event_type":"IssuesEvent","repo":"acme/beta","actor":"monalisa","payload":{},"ingested_at":"2026-08-29T12:03:00Z"}
+{"id":"spark-4","source":"github","event_type":"PushEvent","repo":"acme/gamma","actor":"octocat","payload":{},"ingested_at":"2026-08-29T12:06:00Z"}

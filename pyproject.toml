@@ -1,0 +1,42 @@
+[project]
+name = "signalforge-analytics"
+version = "0.1.0"
+requires-python = ">=3.8"
+dependencies = ["opentelemetry-api==1.27.0", "opentelemetry-sdk==1.27.0", "pyspark==3.5.3"]
+
+[project.optional-dependencies]
+test = [
+  "black==24.8.0",
+  "kafka-python==2.0.2",
+  "mypy==1.11.2",
+  "psycopg[binary]==3.2.2",
+  "pytest==8.3.3",
+  "ruff==0.6.5",
+  "SQLAlchemy==2.0.32",
+  "testcontainers[kafka,postgres]==3.7.1",
+]
+
+[tool.pytest.ini_options]
+markers = ["integration: requires Docker-backed Kafka and Postgres"]
+testpaths = ["analytics/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["analytics"]
+
+[[tool.mypy.overrides]]
+module = ["kafka", "testcontainers.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "analytics.tests.test_integration"
+disallow_subclassing_any = false
